@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { Button, For, Fragment, Show, Text, View, ref } from "@timeless/timeless";
+import { Button, For, Fragment, Link, Show, Text, View, ref } from "@timeless/timeless";
 import { hydrate } from "@/renderer/hydrate";
 
 class FakeNode extends EventTarget {
@@ -85,6 +85,24 @@ describe("SSR hydration DOM cursor", () => {
     expect(parent.textContent).toBe("addedfirstclick");
     items.set([]);
     expect(parent.textContent).toBe("firstclick");
+  });
+
+  it.each([Link, View])("keeps article titles when the following publication time updates (%#)", Title => {
+    const time = ref("2026-01-02 00:04");
+    const title_node = element(new FakeText("Article title"));
+    const time_node = element(new FakeText(time.value));
+    const parent = element(title_node, time_node);
+    const clicked = vi.fn();
+    const title = Title({ attributes: { n: "article-title" }, onClick: clicked }, ["Article title"]);
+    const published = view("article-time", [time]);
+    hydrate(view("article-body", [title, published]), element(parent) as any);
+    expect(title.$elm?.get$elm()).toBe(title_node);
+    expect(published.$elm?.get$elm()).toBe(time_node);
+    time.set("2026-01-02 08:04");
+    expect(title_node.textContent).toBe("Article title");
+    expect(time_node.textContent).toBe("2026-01-02 08:04");
+    title_node.dispatchEvent(new Event("click"));
+    expect(clicked).toHaveBeenCalledOnce();
   });
 
   it("restores missing empty text and splits browser-coalesced reactive text", () => {

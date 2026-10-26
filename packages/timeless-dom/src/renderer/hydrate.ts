@@ -233,7 +233,7 @@ export function hydrate_node(
     match$.hydrate(vnode, $elm, opt);
     return match$;
   }
-  if (vnode.t === "button") {
+  if (vnode.t === "button" || vnode.t === "link") {
     const button$ = build(vnode);
     vnode.$elm = button$;
     button$.hydrate(vnode, $elm, opt);
