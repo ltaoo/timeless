@@ -8,9 +8,29 @@
 - 三端共用 `src/examples/simple/model.js`、`view.js` 和 `pages/`，直接使用 `@timeless/shadcn` 的真实组件。
 - `view.js` 直接导入 `@timeless/shadcn/globals.css`；页面工具类来自 `index.simple.html` 中同一份 Tailwind 源码。没有应用专用的 native CSS，也没有针对 Button 复制一套外观。
 
-共享示例包含侧边菜单、路由工具栏和十个页面：概览（`/home/overview`）、基础组件（`/home/general`，默认）、表单组件（`/home/data_entry`）、浮层组件（`/home/floating`）、导航与折叠（`/home/navigation`）、展示与反馈（`/home/data_display`）、布局与容器（`/home/layout`）、表格与分页（`/home/table`）、滚动与虚拟列表（`/home/scroll`）、过渡动画（`/home/transition`）。基础组件页保留六种 Button 变体、禁用按钮、点击计数和重置；侧栏 Timeless 标题右侧的图标切换整个应用的明暗主题。macOS 启动时读取系统主题，切换时同步页面、原生控件和窗口标题栏的外观。布局页使用真实 shadcn Card 展示 Flex 换行。
+共享示例包含侧边菜单、路由工具栏和十二个页面：概览（`/home/overview`）、基础组件（`/home/general`，默认）、表单组件（`/home/data_entry`）、浮层组件（`/home/floating`）、导航与折叠（`/home/navigation`）、展示与反馈（`/home/data_display`）、布局与容器（`/home/layout`）、表格与分页（`/home/table`）、Article 富文本（`/home/article`）、树形组件（`/home/tree`）、滚动与虚拟列表（`/home/scroll`）、过渡动画（`/home/transition`）。基础组件页保留六种 Button 变体、禁用按钮、点击计数和重置；侧栏 Timeless 标题右侧的图标切换整个应用的明暗主题。macOS 启动时读取系统主题，切换时同步页面、原生控件和窗口标题栏的外观。侧栏与主内容区使用横向 SplitView，可拖动分隔线调整宽度；布局页提供纵向三栏 SplitView，并使用真实 shadcn Card 展示 Flex 换行。拖动后的尺寸在切页、主题切换和窗口缩放时保留。
 
 路由复用 `kit.HistoryCore` / `RouteViewCore`，采用三端一致的内存历史，支持前进、后退和菜单选中态；同一页面重复点击不会新增历史，后退后再导航会截断前进历史。各页面保持挂载，以保留计数、表单输入等状态；路由切换时关闭表单及示例浮层，并将内容滚动位置归零。当前不把内存路由同步到浏览器地址栏，刷新后回到基础组件页。原有 Web 文档站 `index.html` / `src/index.js` 保留。
+
+## Article 与 Tree
+
+左侧「Article 富文本」将 HTML 解析为 RichText 文档后渲染，支持标题、段落、列表、链接和行内样式。可展开源代码编辑并重新渲染；解析器过滤脚本、事件属性和不安全链接。
+
+选中文字后显示 Tools，可摘录或清除选区。点击「摘录」会打开锚定按钮的 Primitive Popover，读取 [article-word-card.jsonl](./src/examples/simple/pages/article-word-card.jsonl) 中的多条 A2UI 消息，渲染 `timeless` 演示单词卡片：音标、翻译、两条例句及中文释义、当前摘录、笔记 Input 和「添加到生词本」按钮。卡片组合 Basic Catalog 的 Card、Row / Column、List 模板、Text、Divider、TextField 和 Button，无需 DOM 或网络请求。
+
+输入笔记后，A2UI action 将当前绑定值交给 Article Model，Model 保存词条并返回 `updateDataModel` 消息，卡片同步显示保存结果。重复添加更新笔记、不增加重复词条；关闭重开恢复已保存笔记。生词本仅保存在当前会话，重启应用会清空；词条为本地示例，不查询或生成所选文字的在线翻译。关闭、重新选文或离开页面时释放 A2UI 渲染器，右侧保留上次摘录。
+
+Popover 先以 192px 的最小高度打开，等待 2 秒后投递第一条消息，后续消息每隔 1 秒投递一条，顶部显示等待提示及 `JSONL：当前条数/总条数`。数据先于输入控件到达，避免输入过程中被后续初始化消息覆盖；关闭、切页或重新摘录会取消尚未投递的消息，再打开从等待阶段重新演示。
+
+右侧实时显示文字、UTF-16 起止偏移、长度、视口坐标中的整体矩形与逐行矩形；滚动时更新位置。macOS 使用 NSTextView 的实际选择与排版信息，Web 使用 Selection / Range。此页是阅读与选择演示，正文不提供所见即所得编辑。
+
+「树形组件」复用 TreeModel / Tree，支持搜索、展开折叠、父子联动 Checkbox、右键菜单、拖拽排序及移入目录。拖动时显示跟随指针的 ghost，加载一万个文件时只渲染视口中的行。
+
+```bash
+pnpm --filter ./apps/web-shadcn test:macos
+TIMELESS_MACOS_TEST_BUNDLE="$PWD/apps/web-shadcn/dist/macos/app.js" \
+  swift test --package-path packages/timeless-macos/native --filter 'SharedArticleTests|SharedTreeTests'
+```
 
 ## 使用浮层示例
 
@@ -91,17 +111,26 @@ TIMELESS_MACOS_TEST_BUNDLE="$PWD/apps/web-shadcn/dist/macos/app.js" \
 
 ## 表单与宿主能力
 
-表单的 Model 维护输入、选择值、校验和提交结果；View 使用 Input、Textarea、NumberInput、Select、DateRangePicker、FileInput、Checkbox、Switch 和 Label，沿用包内 CSS。提交只生成本地摘要；重置清空日期和文件，切换页面保留输入。
+表单的 Model 维护输入、选择值、校验和提交结果；View 使用 Input、Textarea、NumberInput、Select、Cascader、DateRangePicker、FileInput、Checkbox、Switch 和 Label，沿用包内 CSS。提交只生成本地摘要；重置清空日期和文件，切换页面保留输入。
 
 | 组件 | 共享实现 | macOS 宿主支持 |
 | --- | --- | --- |
 | Input / Textarea / NumberInput | 现有组件与 VM | 输入、数值变更和重置 |
 | Select | shadcn 选项 + Primitive Popover / ScrollView | 自定义样式浮层、选项点击、方向键、Enter、Escape |
+| Cascader | shadcn 级联面板 + Primitive Popover / ScrollView | 省 / 市 / 区三级选择、禁用项、方向键与 Enter、清空、重置、切页关闭并保留选择 |
 | DateRangePicker | shadcn 双月日历与范围 Model | 浮层、固定列/等分列 Grid、动态月份节点；完成范围后关闭 |
 | FileInput / FilePicker | FilePickerCore 校验、接受类型、多选、清空 | NSOpenPanel 文件窗口，回传 name / type / size / path / lastModified |
 | Checkbox / Switch / Label | 共享组件骨架和样式 | 自定义组件绘制、状态更新、Label 内容 |
 
-Select 和 DateRangePicker 无需新增系统原生选择控件；宿主实现的是通用弹层、布局、动态树同步和事件能力。Web 的 Popover 使用浏览器 top layer，并保留原 DOM 祖先以继承主题。FilePicker 调用系统窗口，按钮仍使用共享样式。取消文件窗口保留原选择；当前 native 文件值是描述对象，没有浏览器 File 的 text()/arrayBuffer() API，也不上传内容。
+Select、Cascader 和 DateRangePicker 无需新增系统原生选择控件；宿主实现的是通用弹层、布局、动态树同步和事件能力。Web 的 Popover 使用浏览器 top layer，并保留原 DOM 祖先以继承主题。FilePicker 调用系统窗口，按钮仍使用共享样式。取消文件窗口保留原选择；当前 native 文件值是描述对象，没有浏览器 File 的 text()/arrayBuffer() API，也不上传内容。
+
+日期范围的双月日历在组件构建时创建一次，关闭弹层后保留节点和监听，点击仅切换 Popover 的开关；关闭过渡期间也可立即再次打开。`DateRangePerformanceTests` 通过实际窗口入口验证首次与连续打开保留同一批原生日期视图，每次最多计算 4 个样式节点；同机 Release 回归的开层耗时约 23–32ms。`SharedCascaderTests` 验证真实示例的原生面板尺寸、鼠标与键盘选中、禁用项、重置和切页关闭。
+
+```bash
+TIMELESS_MACOS_TEST_BUNDLE="$PWD/apps/web-shadcn/dist/macos/app.js" \
+  swift test -c release --package-path packages/timeless-macos/native \
+  --filter 'DateRangePerformanceTests|SharedCascaderTests|SharedFormTests'
+```
 
 Native 在子树构建和事件处理结束后合并样式计算，避免逐层重复计算整个月历。macOS 滚动时只更新浮层位置，复用锚点和已计算的尺寸；日历这类没有内部滚动容器的非模态浮层会把滚轮交给锚点所在的 ScrollView，Select 则保留自身滚动。模态浮层仍阻止背景滚动。
 
@@ -115,7 +144,7 @@ Primitive 没有名为 `VirtualList` 的导出，已有的虚拟列表接口为 
 
 - `ScrollView` 原已映射到 macOS `NSScrollView`；宿主补齐视口尺寸、程序滚动后的事件和真实边界读取。
 - 原生滚动坐标只回传给 JS，程序滚动使用单独的请求。普通布局不夹回越界坐标，让 AppKit 完成弹性回弹；显式跳转或内容、视口尺寸改变时仍校正边界。
-- `ListViewV2` 通过 native JS 适配传递数据与行工厂，macOS 宿主使用 `NSScrollView + NSTableView`。原生表格请求可见行，回收时销毁对应 Primitive 子树，不在应用中手动切片，也不另写虚拟滚动算法。
+- `ListViewV2` 通过 native JS 适配传递数据与行工厂，macOS 宿主使用 `NSScrollView + NSTableView`，默认销毁离屏行。Tree 的默认行按形状启用 `recycle`，最多缓存 6 个离屏模板，通过响应式 item/index 更新内容并复用原生视图；数据源或行布局变化时清空缓存。自定义行渲染保留默认销毁行为。
 - 原生请求新行时使用共享 `batchNativeStyles`：行构建、挂接到父级和继承样式在同一批次完成，每个节点只计算一次 CSS。性能测试 `SharedVirtualListPerformanceTests` 在 release 构建中对比连续滚动、行创建与布局开销；计时结果包含测试运行循环，不代表真实触控板帧率。
 - 支持响应式数据、显式 `itemHeight`（数值或函数）、gutter、底部留白及滚动/触底回调。当前不测量内容驱动的自动行高，不支持 `externalScroll`（显式报错）。`size` / `buffer` 的预取范围由 AppKit 自行管理。
 - macOS 和 Windows 均已接入 ListViewV2；Windows 按共享 Model 的可见范围创建和释放行。Web 使用原有 DOMListViewV2。
@@ -196,11 +225,37 @@ pnpm --filter ./apps/web-shadcn build:simple
 macOS（本机 AppKit / Swift 构建）：
 
 ```bash
-pnpm --filter ./apps/web-shadcn build:macos:app
-pnpm --filter ./apps/web-shadcn start:macos
+cd apps/web-shadcn
+tm dev --macos       # Vite watch + Debug 原生窗口 + HMR
+tm build --macos     # 生产 JS + Swift Release + .app 签名
+tm config           # 生成 Web / macOS / Windows 配置文件
+# 未全局安装 CLI 时使用 pnpm exec tm ...
 ```
 
-产物为 `build/Timeless Shadcn.app`，包含可执行文件、JS 资源和本地 ad-hoc 签名。
+应用配置集中在根目录 [`.tm.json`](./.tm.json)，公共区配置版本、标题、标识、可选 PNG logo 和窗口尺寸，平台区覆盖 macOS / Windows / Web 差异。完整字段及生成文件见 [CLI 说明](../../packages/cli/README.md)。生产产物为 `build/Timeless Shadcn.app`，开发应用位于 `build/tm/dev/`，不会互相覆盖。
+
+`pnpm dev:macos` / `pnpm build:macos:app` 分别转到这两个 CLI 命令。`build:macos` 仍只编译 JS，供宿主测试使用。生产 `.app` 内嵌构建时的 JS 快照，更新后需退出旧应用再启动；开发窗口直接监听最新 bundle。修改 `.tm.json` 后重启开发命令。
+
+### 本地存储、HTTP 和 WebSocket
+
+macOS 入口额外提供「本地存储」「HTTP 请求」「WebSocket」三个侧栏页面，
+通过 `@timeless/provider-macos` 调用原生能力。存储示例可以保存、读取和删除一条专用记录；
+保存内容在应用重启后保留，不会删除其他应用设置。
+
+在另一个终端启动本机回显服务：
+
+```bash
+pnpm --filter ./apps/web-shadcn demo:provider-server
+```
+
+HTTP 默认地址为 `http://127.0.0.1:3410/json`，支持 GET 和 JSON POST。
+可以改为 `/status` 查看 HTTP 422 响应，或 `/slow` 测试取消请求（延迟 3 秒）。
+WebSocket 默认连接 `ws://127.0.0.1:3410/events`，连接后可发送文本或 JSON，
+在消息区查看服务端回显。地址可改为自己的 HTTP / HTTPS / WS / WSS 服务。
+网络操作仅在点击后发生；离开页面时会取消请求并断开连接。
+
+共享组件页仍由同一份 Model / View 渲染；新能力页仅在 macOS 入口注册。
+侧栏菜单可滚动，窗口较小时也能访问全部示例。
 
 Windows（OrbStack 本地交叉编译）：
 

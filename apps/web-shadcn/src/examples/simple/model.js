@@ -6,6 +6,8 @@ import { ComponentsPageModel } from "./pages/components-model.js";
 import { TransitionPageModel } from "./pages/transition-model.js";
 import { TablePageModel } from "./pages/table-model.js";
 import { ScrollPageModel } from "./pages/scroll-model.js";
+import { ArticlePageModel } from "./pages/article-model.js";
+import { TreePageModel } from "./pages/tree-model.js";
 
 const PAGES = [
   { key: "overview", title: "概览", path: "/home/overview", icon: "house" },
@@ -41,21 +43,61 @@ const PAGES = [
     icon: "grid-3x3",
   },
   { key: "table", title: "表格与分页", path: "/home/table", icon: "list" },
-  { key: "scroll", title: "滚动与虚拟列表", path: "/home/scroll", icon: "list" },
-  { key: "transition", title: "过渡动画", path: "/home/transition", icon: "activity" },
+  { key: "article", title: "Article 富文本", path: "/home/article", icon: "file-text" },
+  { key: "tree", title: "树形组件", path: "/home/tree", icon: "list" },
+  {
+    key: "scroll",
+    title: "滚动与虚拟列表",
+    path: "/home/scroll",
+    icon: "list",
+  },
+  {
+    key: "transition",
+    title: "过渡动画",
+    path: "/home/transition",
+    icon: "activity",
+  },
 ];
 
 export function SimplePageModel({
   initialDark = false,
   onThemeChange = () => {},
+  providers = null,
 } = {}) {
+  const pages = [
+    ...PAGES,
+    ...(providers
+      ? [
+          {
+            key: "storage",
+            title: "本地存储",
+            path: "/home/storage",
+            icon: "file-box",
+          },
+          {
+            key: "http",
+            title: "HTTP 请求",
+            path: "/home/http",
+            icon: "cloud-download",
+          },
+          {
+            key: "socket",
+            title: "WebSocket",
+            path: "/home/socket",
+            icon: "message-square-more",
+          },
+        ]
+      : []),
+  ];
   const form = FormPageModel();
   const floating = FloatingPageModel();
   const components = ComponentsPageModel();
   const transition = TransitionPageModel();
+  const tree = TreePageModel();
+  const article = ArticlePageModel();
   const { routes } = kit.buildRoutes(
     Object.fromEntries(
-      PAGES.map((page) => [
+      pages.map((page) => [
         page.key,
         { title: page.title, pathname: page.path },
       ]),
@@ -99,6 +141,9 @@ export function SimplePageModel({
     form.dismiss();
     floating.dismiss();
     transition.dismiss();
+    tree.dismiss();
+    article.dismiss();
+    providers?.dismiss();
     navigation.as(state);
     if (backDisabled.value) back.disable();
     else back.enable();
@@ -107,7 +152,7 @@ export function SimplePageModel({
     if (viewport) viewport.scrollTop = 0;
   });
   function navigate(target) {
-    const page = PAGES.find((item) => item.path === target);
+    const page = pages.find((item) => item.path === target);
     if (!page || target === path.value) return;
     history.push(`root.${page.key}`);
   }
@@ -119,14 +164,14 @@ export function SimplePageModel({
     ),
     title: computed(
       path,
-      (value) => PAGES.find((page) => page.path === value)?.title,
+      (value) => pages.find((page) => page.path === value)?.title,
     ),
     rootClass: computed(
       dark,
       (value) =>
         `${value ? "dark " : ""}flex h-full w-full flex-row tt-bg-background tt-text-foreground`,
     ),
-    pages: PAGES.map((page) => ({
+    pages: pages.map((page) => ({
       ...page,
       current: computed(path, (value) =>
         value === page.path ? "page" : "false",
@@ -154,12 +199,15 @@ export function SimplePageModel({
     components,
     table: TablePageModel(),
     scroll: ScrollPageModel(),
+    tree,
+    article,
     transition,
+    providers,
     back,
     forward,
     backDisabled,
     forwardDisabled,
-    themeIcon: computed(dark, (value) => value ? "sun" : "moon"),
+    themeIcon: computed(dark, (value) => (value ? "sun" : "moon")),
     theme: new vm.ButtonCore({
       variant: "ghost",
       size: "icon",
@@ -177,6 +225,9 @@ export function SimplePageModel({
       form.destroy();
       components.destroy();
       transition.destroy();
+      tree.destroy();
+      article.destroy();
+      providers?.destroy();
     },
   };
 }

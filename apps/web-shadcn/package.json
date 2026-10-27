@@ -15,6 +15,7 @@
     "lint:fix": "eslint . --fix",
     "build:macos:app": "tm build --macos",
     "start:macos": "open \"build/Timeless Shadcn.app\"",
+    "demo:provider-server": "node ../../packages/provider-macos/examples/server.cjs --port 3410",
     "build:windows": "vite build --config vite.windows.config.ts",
     "build:windows:orbstack": "node scripts/build-windows.mjs",
     "test:windows:orbstack": "node scripts/build-windows.mjs --verify",

@@ -15,6 +15,7 @@ let timerId = 0;
 const activeTimers = new Set();
 const errors = [];
 const themeChanges = [];
+const providerStorage = new Map();
 runInNewContext(
   readFileSync(resolve(output, "app.js"), "utf8"),
   {
@@ -36,6 +37,14 @@ runInNewContext(
     __nativeBridge_relayout() {},
     __nativeBridge_prefersDarkMode() { return false; },
     __nativeBridge_setDarkMode(dark) { themeChanges.push(dark); },
+    __timeless_macos: {
+      storage(operation, key, value) {
+        if (operation === "get") return providerStorage.get(key) ?? null;
+        if (operation === "set") providerStorage.set(key, value);
+        if (operation === "remove") providerStorage.delete(key);
+        return null;
+      },
+    },
   },
   { filename: "app.js", timeout: 5000 },
 );
@@ -73,8 +82,11 @@ function click(name) {
 assert.equal(text("page-title"), "共享 shadcn Button");
 assert.equal(text("route-path"), "/home/general");
 assert.equal(node("nav-general").attrs["aria-current"], "page");
+assert.equal(node("application-split").type, "split-view");
+assert.deepEqual(Array.from(node("application-split").sizeSpecs), [192, "auto"]);
+assert.deepEqual(Array.from(node("application-split").minSizes), [160, 320]);
 assert.equal(node("nav-general").style["justify-content"], "flex-start");
-for (const page of ["overview", "general", "data_entry", "floating", "navigation", "data_display", "layout"]) {
+for (const page of ["overview", "general", "data_entry", "floating", "navigation", "data_display", "layout", "tree"]) {
   const icon = node(`nav-${page}-icon`);
   assert.equal(icon.type, "icon");
   assert.equal(icon.size, 16);
@@ -183,7 +195,7 @@ assert.equal(node("theme-toggle-icon").name, "sun");
 assert.deepEqual(themeChanges, platform === "macos" ? [false, true] : []);
 assert.notEqual(button.style["background-color"], light);
 assert.notEqual(button.style["box-shadow"], "0 0 0 3px #a1a1a180");
-for (const page of ["overview", "general", "data_entry", "floating", "navigation", "data_display", "layout"]) {
+for (const page of ["overview", "general", "data_entry", "floating", "navigation", "data_display", "layout", "tree"]) {
   assert.equal(node(`nav-${page}-icon`).style.color, node(`nav-${page}`).style.color);
 }
 click("theme-toggle");
@@ -225,7 +237,11 @@ assert.ok(option, "Real shadcn Select renders its options");
 option._dispatchNativeEvent("click", {});
 flush();
 assert.match(text("form-role"), /设计师/);
+const calendarSurface = node("form-dates");
+const calendarDays = all(calendarSurface).filter((item) => item.attrs?.["data-date"]);
+assert.equal(calendarSurface.open, false);
 click("form-dates-trigger");
+assert.equal(calendarSurface.open, true);
 let days = all(root).filter((item) => item.attrs?.["data-date"]);
 assert.ok(days.length >= 56, "The actual dual calendar is rendered");
 days[10]._dispatchNativeEvent("click", {});
@@ -238,11 +254,74 @@ assert.match(
   text("form-date-value"),
   /\d{4}\/\d{2}\/\d{2} - \d{4}\/\d{2}\/\d{2}/,
 );
+assert.equal(calendarSurface.open, false);
+click("form-dates-trigger");
+assert.equal(node("form-dates"), calendarSurface);
+const reopenedDays = all(calendarSurface).filter((item) => item.attrs?.["data-date"]);
+assert.equal(reopenedDays.length, calendarDays.length);
+assert.ok(calendarDays.every((day, index) => reopenedDays[index] === day));
+calendarSurface.listeners.dismiss();
+flush();
+click("form-region-trigger");
+assert.equal(node("form-region").type, "floating");
+for (const value of ["zhejiang", "hangzhou", "xihu"]) {
+  const option = all(node("form-region")).find((item) => item.attrs?.["data-value"] === value);
+  assert.ok(option, `Cascader option: ${value}`);
+  option._dispatchNativeEvent("click", {});
+  flush();
+}
+assert.equal(text("form-region-value"), "浙江省 / 杭州市 / 西湖区");
+assert.equal(node("form-region-trigger").attrs["aria-expanded"], "false");
+click("form-region-trigger");
+click("nav-general");
+assert.equal(node("form-region-trigger").attrs["aria-expanded"], "false");
+click("nav-data_entry");
+assert.equal(text("form-region-value"), "浙江省 / 杭州市 / 西湖区");
 node("form-files")._receiveFiles([
   { name: "example.txt", type: "text/plain", kind: "file", size: 7 },
 ]);
 flush();
 assert.equal(text("form-file-value"), "example.txt");
+assert.equal(text("form-file-info"), "example.txt · text/plain · 7 B");
+const fileInputDropZone = node("form-files-dropzone");
+const inputBackground = fileInputDropZone.style["background-color"];
+fileInputDropZone._dispatchNativeEvent("dragover", { dataTransfer: { items: [
+  { name: "example.txt", type: "text/plain", kind: "file", size: 7 },
+] } });
+flush();
+assert.notEqual(fileInputDropZone.style["background-color"], inputBackground);
+fileInputDropZone._dispatchNativeEvent("drop", { dataTransfer: { files: [
+  { name: "example.txt", type: "text/plain", kind: "file", size: 7 },
+] } });
+flush();
+assert.equal(fileInputDropZone.style["background-color"], inputBackground);
+assert.equal(text("form-file-info"), "example.txt · text/plain · 7 B");
+const uploadZone = node("form-upload-zone");
+const zoneBackground = uploadZone.style["background-color"];
+const uploadFiles = [
+  { name: "notes.md", type: "text/markdown", kind: "file", size: 42 },
+  { name: "report.pdf", type: "application/pdf", kind: "file", size: 1024 },
+];
+uploadZone._dispatchNativeEvent("dragenter", { dataTransfer: { items: uploadFiles } });
+flush();
+assert.notEqual(uploadZone.style["background-color"], zoneBackground);
+assert.match(text("form-upload-title"), /松手/);
+uploadZone._dispatchNativeEvent("dragleave", {});
+flush();
+assert.equal(uploadZone.style["background-color"], zoneBackground);
+assert.equal(text("form-file-value"), "example.txt", "Leaving the drop zone preserves the selection");
+uploadZone._dispatchNativeEvent("dragover", { dataTransfer: { items: uploadFiles } });
+uploadZone._dispatchNativeEvent("drop", { dataTransfer: { files: uploadFiles } });
+flush();
+assert.equal(uploadZone.style["background-color"], zoneBackground);
+assert.equal(text("form-file-value"), "notes.md、report.pdf");
+assert.equal(text("form-file-info"), "notes.md · text/markdown · 42 B\nreport.pdf · application/pdf · 1024 B");
+uploadZone._dispatchNativeEvent("drop", { dataTransfer: { files: [
+  { name: "program.exe", type: "application/octet-stream", kind: "file", size: 10 },
+] } });
+flush();
+assert.match(text("form-result"), /仅支持/);
+assert.equal(text("form-file-value"), "notes.md、report.pdf", "Rejected files preserve the current selection");
 click("form-agreed-box");
 click("form-submit");
 assert.match(text("form-result"), /已提交：Timeless · designer/);
@@ -256,6 +335,7 @@ assert.equal(
 click("form-reset");
 assert.equal(node("form-name").value, "");
 assert.equal(text("form-file-value"), "尚未选择文件");
+assert.equal(text("form-file-info"), "");
 assert.equal(text("form-date-value"), "尚未选择日期范围");
 assert.equal(text("form-result"), "表单已重置。");
 click("nav-floating");
@@ -305,6 +385,19 @@ const tooltipTrigger = node("floating-tooltip-trigger");
 tooltipTrigger._dispatchNativeEvent("mouseenter", {});
 flush();
 assert.equal(tooltip.open, true);
+tooltipTrigger._dispatchNativeEvent("mouseleave", {});
+assert.equal(tooltip.open, true, "The trigger-to-tooltip gap does not close it immediately");
+tooltip._dispatchNativeEvent("mouseenter", {});
+flush();
+assert.equal(tooltip.open, true, "Hovering tooltip content cancels the pending close");
+tooltip._dispatchNativeEvent("mouseleave", {});
+tooltipTrigger._dispatchNativeEvent("mouseenter", {});
+flush();
+assert.equal(tooltip.open, true, "Moving back to the trigger keeps the tooltip open");
+tooltipTrigger._dispatchNativeEvent("mouseleave", {});
+flush();
+assert.equal(tooltip.open, false, "Leaving both regions closes the tooltip after the delay");
+tooltipTrigger._dispatchNativeEvent("mouseenter", {});
 tooltipTrigger._dispatchNativeEvent("focus", {});
 tooltipTrigger._dispatchNativeEvent("mouseleave", {});
 flush();
@@ -312,6 +405,9 @@ assert.equal(tooltip.open, true, "Focus keeps the tooltip open after mouse leave
 tooltip.listeners.dismiss();
 flush();
 assert.equal(tooltip.open, false);
+tooltip._dispatchNativeEvent("mouseleave", {});
+flush();
+assert.equal(tooltip.open, false, "A late mouse leave does not reopen a dismissed tooltip");
 tooltipTrigger._dispatchNativeEvent("blur", {});
 tooltipTrigger._dispatchNativeEvent("focus", {});
 flush();
@@ -531,6 +627,101 @@ click("virtual-list-count");
 assert.equal(virtualList.rowCount, 100);
 click("virtual-list-start");
 assert.equal(virtualList.scrollTop, 0);
+click("nav-tree");
+assert.equal(text("route-path"), "/home/tree");
+const treeList = node("tree-scroll");
+assert.equal(treeList.type, "list-view-v2");
+assert.equal(treeList.style.height, "320px");
+assert.equal(treeList.rowCount, 10);
+assert.equal(node("tree-move").attrs.disabled, "");
+const buttonRow = treeList._renderRow(2);
+flush();
+const buttonNode = all(buttonRow).find((item) => item.attrs?.["data-tree-row-id"] === "button");
+assert.ok(buttonNode);
+buttonNode._dispatchNativeEvent("click", {});
+flush();
+assert.equal(text("tree-selection"), "Timeless / 组件 / Button.ts");
+assert.equal(node("tree-move").attrs.disabled, undefined);
+treeList._releaseRow(2);
+click("tree-move");
+assert.equal(text("tree-selection"), "归档 / Button.ts");
+assert.equal(node("tree-move").attrs.disabled, "");
+node("tree-search").value = "Button.ts";
+node("tree-search")._dispatchNativeEvent("input", {});
+flush();
+assert.equal(node("tree-scroll").rowCount, 2);
+click("nav-general");
+click("nav-tree");
+assert.equal(node("tree-search").value, "Button.ts");
+assert.equal(text("tree-selection"), "归档 / Button.ts");
+click("tree-reset");
+assert.equal(node("tree-scroll").rowCount, 10);
+click("tree-collapse");
+assert.equal(node("tree-scroll").rowCount, 2);
+click("tree-expand");
+assert.equal(node("tree-scroll").rowCount, 10);
+click("tree-large");
+const largeTree = node("tree-scroll");
+assert.equal(largeTree.rowCount, 10100);
+assert.equal(largeTree.children.length, 0);
+largeTree._renderRow(10099);
+flush();
+assert.equal(largeTree.children.length, 1);
+assert.match(text("tree-scroll"), /文件 10000\.md/);
+largeTree._releaseRow(10099);
+node("tree-search").value = "没有这个节点";
+node("tree-search")._dispatchNativeEvent("input", {});
+flush();
+assert.equal(find(root, "tree-scroll"), undefined);
+assert.match(text("tree-empty"), /没有匹配的节点/);
+click("tree-reset");
+assert.equal(node("tree-scroll").rowCount, 10);
+click("nav-article");
+const article = node("article-content");
+assert.match(article.richText.text, /HTML 解析后渲染/);
+assert.ok(article.richText.spans.length > 0);
+article._onSelectionChange({ text: "HTML", start: 10, end: 14, rect: { x: 100, y: 100, left: 100, top: 100, right: 150, bottom: 120, width: 50, height: 20 }, rects: [], viewport: { width: 1000, height: 800 } });
+flush();
+assert.equal(node("article-tools").kind, "fixed");
+assert.match(text("article-selection-properties"), /"length": 4/);
+click("article-excerpt");
+assert.equal(text("article-quote"), "HTML");
+assert.equal(node("article-excerpt-popover").kind, "popover");
+assert.equal(node("article-excerpt-popover").open, true);
+assert.equal(text("a2ui-Text:quote:content"), "HTML");
+assert.equal(text("a2ui-Text:range:content"), "UTF-16：10–14 · 4 个单位");
+assert.equal(text("a2ui-Text:word:content"), "timeless");
+assert.equal(text("a2ui-Text:pronunciation:content"), "/ˈtaɪmləs/");
+assert.match(text("a2ui-Text:translation:content"), /永不过时的/);
+node("a2ui-TextField:note:input").value = "JSONL 输入测试";
+node("a2ui-TextField:note:input")._dispatchNativeEvent("input", {});
+flush();
+click("a2ui-Button:add:content");
+assert.match(text("a2ui-Text:feedback:content"), /已保存 timeless.*JSONL 输入测试/);
+assert.equal(text("a2ui-Text:add-label:content"), "更新生词本笔记");
+click("article-excerpt-close");
+assert.equal(node("article-excerpt-popover").open, false);
+assert.equal(find(root, "a2ui-surfaces"), undefined);
+click("article-excerpt");
+assert.equal(text("a2ui-Text:quote:content"), "HTML");
+assert.equal(node("a2ui-TextField:note:input").value, "JSONL 输入测试");
+click("article-clear");
+assert.equal(node("article-excerpt-popover").open, false);
+assert.equal(find(root, "article-tools"), undefined);
+if (platform === "macos") {
+  assert.equal(node("sider-menu-scroll").type, "scroll-view");
+  click("nav-storage");
+  click("storage-save");
+  assert.equal(providerStorage.get("web-shadcn.example.note"), "Hello from macOS");
+  assert.equal(text("storage-saved"), "Hello from macOS");
+  click("storage-remove");
+  assert.equal(providerStorage.has("web-shadcn.example.note"), false);
+  click("nav-http");
+  assert.equal(node("http-url").value, "http://127.0.0.1:3410/json");
+  click("nav-socket");
+  assert.equal(node("socket-url").value, "ws://127.0.0.1:3410/events");
+  assert.equal(node("socket-send").attrs.disabled, "");
+}
 console.log(
-  `${platform} shared page passed: routing, retained state, Button and forms, Modal, Popover, Tooltip, DropdownMenu, ContextMenu, Drawer, Tabs, Accordion, Steps, Badge, Avatar, Separator, Alert, Progress, Skeleton, Table, Pagination, ScrollView, ListViewV2, Transition, animation fill, themes and keyboard interaction.`,
+  `${platform} shared page passed: routing, retained state, Button and forms, Modal, Popover, Tooltip, DropdownMenu, ContextMenu, Drawer, Tabs, Accordion, Steps, Badge, Avatar, Separator, Alert, Progress, Skeleton, Table, Pagination, Article, Tree, ScrollView, ListViewV2, Transition, animation fill, themes and keyboard interaction.`,
 );

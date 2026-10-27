@@ -134,7 +134,13 @@ final class SharedMenuTests: XCTestCase {
         XCTAssertEqual(drawer.frame.width, 320, accuracy: 1)
         let close = try element("floating-drawer-close")
         XCTAssertTrue(window.firstResponder === close)
-        XCTAssertTrue(try element("main").isAccessibilityHidden())
+        var backgroundBranch: NSView? = try element("main")
+        var backgroundHidden = false
+        while let ancestor = backgroundBranch {
+            backgroundHidden = backgroundHidden || ancestor.isAccessibilityHidden()
+            backgroundBranch = ancestor.superview
+        }
+        XCTAssertTrue(backgroundHidden, "The background accessibility branch must be hidden behind the modal")
         XCTAssertNil(layer.handle(try key(48))); settle()
         XCTAssertTrue(window.firstResponder === close)
         try capture("shared-drawer-dark")

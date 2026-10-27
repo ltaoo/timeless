@@ -45,6 +45,7 @@ export default defineConfig({
   test: {
     globals: true,
     include: [
+      "apps/web-shadcn/tests/*.test.js",
       "packages/timeless-native/src/__tests__/*.test.ts",
       "packages/vite-plugin/src/__tests__/*.test.ts",
       "packages/provider-web/src/__tests__/*.test.ts",
