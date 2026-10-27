@@ -102,6 +102,11 @@ class NativeViewRenderer {
             return
         }
 
+        if let split = view as? NativeSplitView {
+            split.synchronize(node)
+            return
+        }
+
         if !(view is FlippedView), node.style["border-radius"] != nil { Self.applyStyle(node.style, to: view) }
 
         synchronizeControl(view, node: node)
@@ -477,60 +482,22 @@ class NativeViewRenderer {
             registerContainerCallbacks(jsValue: jsValue, view: container)
             return container
 
-        case .splitView(let direction, let defaultSizes, let minSizes, let maxSizes, let dividerStyle, let children, let jsValue):
-            let splitView = NSSplitView(frame: frame)
-            splitView.isVertical = direction == "horizontal"
-            splitView.dividerStyle = .thin
-            splitView.autoresizingMask = [.width, .height]
-            
-            // Build child views with Yoga layout
-            var childViews: [NSView] = []
-            for (i, child) in children.enumerated() {
-                guard let childYoga = YGNodeGetChild(yogaNode, i) else { continue }
-                if let childView = buildNSView(node: child, yogaNode: childYoga) {
-                    childViews.append(childView)
-                    splitView.addSubview(childView)
+        case .splitView(_, _, _, _, _, let children, let jsValue):
+            let splitView = NativeSplitView(frame: frame)
+            splitView.renderer = self
+            for (index, child) in children.enumerated() {
+                if let childYoga = YGNodeGetChild(yogaNode, index), let view = buildNSView(node: child, yogaNode: childYoga) {
+                    splitView.addArrangedSubview(view)
                 }
             }
-            
-            // Set initial positions after all subviews are added
-            if childViews.count >= 2 {
-                let total = direction == "horizontal" ? frame.width : frame.height
-                let firstSize = defaultSizes.first ?? 0
-                let lastSize = defaultSizes.last ?? 0
-                let position = firstSize > 0
-                    ? min(firstSize, total)
-                    : max(0, total - lastSize)
-                splitView.setPosition(position, ofDividerAt: 0)
-            }
-            
-            // Store min/max constraints via associated object
-            objc_setAssociatedObject(splitView, "minSizes", minSizes, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            objc_setAssociatedObject(splitView, "maxSizes", maxSizes, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            objc_setAssociatedObject(splitView, "defaultSizes", defaultSizes, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-            
-            if let jsValue = jsValue {
-                let onResize: @convention(block) (JSValue) -> Void = { [weak splitView] sizesJS in
-                    guard let splitView = splitView else { return }
-                    guard let sizes = sizesJS.toArray() else { return }
-                    for (i, item) in sizes.enumerated() {
-                        if i == 0 {
-                            if let sizeValue = item as? NSNumber {
-                                let size = CGFloat(sizeValue.doubleValue)
-                                splitView.setPosition(splitView.bounds.width * size / 100, ofDividerAt: 0)
-                            }
-                        }
-                    }
-                }
-                jsValue.setValue(onResize, forProperty: "_onResize")
-            }
-            
+            registerContainerCallbacks(jsValue: jsValue, view: splitView)
+            splitView.synchronize(node)
             return splitView
 
-        case .splitPane(let size, let minSize, let maxSize, let collapsible, let collapsedSize, let children, let jsValue):
+        case .splitPane(_, _, _, _, _, let children, let jsValue):
             let container = FlippedView(frame: frame)
             container.wantsLayer = true
-            NativeViewRenderer.applyStyle(["width": "\(frame.width)px", "height": "\(frame.height)px"], to: container)
+            NativeViewRenderer.applyStyle(node.style, to: container)
             addChildren(children, to: container, yogaParent: yogaNode)
             registerContainerCallbacks(jsValue: jsValue, view: container)
             return container
@@ -676,6 +643,20 @@ class NativeViewRenderer {
         let yoga = YogaLayoutEngine.buildYogaTree(from: node)
         YogaLayoutEngine.calculateLayout(yoga, width: Float.nan)
         updateFrames(view: placeholder.surface, yogaNode: yoga, node: node)
+        YogaLayoutEngine.freeTree(yoga)
+    }
+
+    func layoutSplitPane(_ node: NativeNode, view: NSView) {
+        let current = node.javascriptValue.flatMap { bridge?.parseNode($0) } ?? node
+        var style = current.style
+        style["width"] = "\(view.frame.width)px"
+        style["height"] = "\(view.frame.height)px"
+        let content = NativeNode.view(style: style, children: YogaLayoutEngine.nodeChildren(current), jsValue: current.javascriptValue)
+        let frame = view.frame
+        let yoga = YogaLayoutEngine.buildYogaTree(from: content)
+        YogaLayoutEngine.calculateLayout(yoga, width: Float(frame.width), height: Float(frame.height))
+        updateFrames(view: view, yogaNode: yoga, node: content)
+        view.frame = frame
         YogaLayoutEngine.freeTree(yoga)
     }
 

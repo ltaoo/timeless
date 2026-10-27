@@ -277,31 +277,13 @@ enum YogaLayoutEngine {
             YGNodeStyleSetAspectRatio(yogaNode, Float(ratio))
             applyStyleDict(yogaNode, style: style)
 
-        case .splitView(let direction, _, let minSizes, let maxSizes, _, let children, _):
+        case .splitView(let direction, _, _, _, _, _, _):
             YGNodeStyleSetFlexDirection(yogaNode, direction == "horizontal" ? .row : .column)
-            if direction == "horizontal" {
-                if let minFirst = minSizes.first {
-                    YGNodeStyleSetMinWidth(yogaNode, Float(minFirst))
-                }
-                if let maxFirst = maxSizes.first {
-                    YGNodeStyleSetMaxWidth(yogaNode, Float(maxFirst))
-                }
-            } else {
-                if let minFirst = minSizes.first {
-                    YGNodeStyleSetMinHeight(yogaNode, Float(minFirst))
-                }
-                if let maxFirst = maxSizes.first {
-                    YGNodeStyleSetMaxHeight(yogaNode, Float(maxFirst))
-                }
-            }
-            for i in 0..<children.count {
-                if let childYoga = YGNodeGetChild(yogaNode, i) {
-                    YGNodeStyleSetFlexGrow(childYoga, 1)
-                }
-            }
+            applyStyleDict(yogaNode, style: node.style)
 
         case .splitPane:
-            break
+            YGNodeStyleSetFlexDirection(yogaNode, .column)
+            applyStyleDict(yogaNode, style: node.style)
 
         case .scrollView(_, _, _, let js):
             YGNodeStyleSetFlexDirection(yogaNode, .column)

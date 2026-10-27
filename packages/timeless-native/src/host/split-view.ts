@@ -9,7 +9,7 @@ export type NativeSplitView = VNodeView<any> & {
 
 export function NativeSplitView(props: {
   build: (elm: TimelessElement) => VNodeView<any>;
-  elm: TimelessElement;
+  elm: TimelessElement & { events?: { onResize?: (sizes: number[]) => void } };
 }): NativeSplitView {
   const t = "split-view";
   const box$ = HostElement({ t, $elm: null, build: props.build });
@@ -21,6 +21,9 @@ export function NativeSplitView(props: {
     attrs: {} as Record<string, string>,
     listeners: {} as Record<string, any>,
     direction: "horizontal",
+    resizable: true,
+    sizeSpecs: [] as (number | string)[],
+    sizes: undefined as number[] | undefined,
     defaultSizes: [50, 50] as number[],
     minSizes: [10, 10] as number[],
     maxSizes: [90, 90] as number[],
@@ -98,6 +101,8 @@ export function NativeSplitView(props: {
       if (props.elm.state.direction) {
         $elm.direction = props.elm.state.direction;
       }
+      $elm.resizable = props.elm.state.resizable !== false;
+      $elm.sizeSpecs = panels.map((panel) => panel.state.size);
       $elm.defaultSizes = panels.map((panel) =>
         typeof panel?.state.size === "number" ? panel.state.size : 0,
       );
@@ -108,6 +113,17 @@ export function NativeSplitView(props: {
         methods.render(panels);
       }
       methods.setupEventListener(props.elm.events);
+      Object.assign($elm, {
+        _onResize(sizes: number[]) {
+          if (
+            sizes.length !== panels.length ||
+            sizes.some((size) => !Number.isFinite(size) || size < 0)
+          )
+            return;
+          $elm.sizes = sizes;
+          props.elm.events?.onResize?.(sizes);
+        },
+      });
 
       return $elm;
     },

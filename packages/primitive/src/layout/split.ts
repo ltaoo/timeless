@@ -23,6 +23,8 @@ export type SplitViewProps = BoxProps & {
   panels: {
     size: string | number;
     minSize?: number;
+    maxSize?: number;
+    attributes?: BoxProps["attributes"];
     style: BoxProps["style"];
     content: ViewChildren;
     collapsed?: Ref<boolean>;
@@ -35,6 +37,7 @@ export type SplitViewProps = BoxProps & {
 
 type SplitViewState = {
   direction: SplitDirection;
+  resizable: boolean;
   // sizes: number[];
   // isResizing: boolean;
   // dividerIndex: number | null;
@@ -63,6 +66,7 @@ export function SplitView(props: SplitViewProps) {
   let $elm: any = null;
   const box$ = Box<SplitViewState>(rest, {
     direction,
+    resizable,
     panels: [],
     // sizes: normalize_sizes(defaultSizes, [50, 50]),
     isResizing: false,
@@ -201,6 +205,7 @@ export function SplitView(props: SplitViewProps) {
     },
     state,
     children,
+    events: { ...box$.events, onResize },
     onMounted(event: MountedEvent) {
       if (rest.onMounted) {
         rest.onMounted(event);
@@ -254,7 +259,7 @@ export function SplitPane(props: SplitPaneProps, children?: ViewChildren) {
   const {
     size = 50,
     minSize = 10,
-    maxSize = 90,
+    maxSize = 0,
     collapsible = false,
     direction: paneDirection = "horizontal",
     onCollapse,

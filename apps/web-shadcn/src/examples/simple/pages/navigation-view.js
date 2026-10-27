@@ -1,4 +1,4 @@
-import { View } from "@timeless/timeless";
+import { SplitView, View } from "@timeless/timeless";
 import {
   Card,
   CardHeader,
@@ -52,8 +52,33 @@ export function LayoutPageView() {
           class: "text-sm tt-text-muted-foreground",
           attributes: { n: "layout-description" },
         },
-        ["固定侧栏、弹性内容区和可换行卡片，均使用共享样式。"],
+        ["拖动侧栏分隔线调整宽度；下方纵向分栏支持独立调整三个面板。"],
       ),
+      SplitView({
+        direction: "vertical",
+        class: "w-full h-80 rounded-lg border border-border",
+        attributes: { n: "layout-vertical-split", "aria-label": "纵向三栏示例" },
+        panels: [
+          { size: 80, minSize: 48, maxSize: 160, title: "顶部面板 · 80px" },
+          { size: "auto", minSize: 64, title: "弹性面板 · 填满剩余空间" },
+          { size: 64, minSize: 48, maxSize: 120, title: "底部面板 · 64px" },
+        ].map((panel, index) => ({
+          size: panel.size,
+          minSize: panel.minSize,
+          maxSize: panel.maxSize,
+          attributes: { n: `layout-split-pane-${index + 1}` },
+          style: {},
+          content: [
+            View(
+              {
+                class: "flex h-full w-full items-center justify-center tt-bg-muted text-sm",
+                attributes: { n: `layout-split-content-${index + 1}` },
+              },
+              [panel.title],
+            ),
+          ],
+        })),
+      }),
       View(
         {
           class: "flex flex-row flex-wrap gap-4",
