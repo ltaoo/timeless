@@ -13,15 +13,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         }
 
         let rootVC = RootViewController(devScriptPath: devScriptPath)
+        let config = AppConfiguration.load()
+        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
+        if config.resizable { style.insert(.resizable) }
 
         window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: 800, height: 560),
-            styleMask: [.titled, .closable, .resizable, .miniaturizable],
+            contentRect: NSRect(x: 0, y: 0, width: config.width, height: config.height),
+            styleMask: style,
             backing: .buffered,
             defer: false
         )
         let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Timeless macOS"
         window?.title = devScriptPath != nil ? "\(name) [DEV]" : name
+        window?.contentMinSize = NSSize(width: config.minWidth, height: config.minHeight)
         window?.contentViewController = rootVC
         window?.center()
         window?.makeKeyAndOrderFront(nil)
@@ -31,17 +35,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         return true
     }
 
-    /// Check for `--dev` flag. Returns path to `dist/app.js` relative to working directory.
+    /// Accept an explicit bundle path; keep the legacy --dev fallback.
     private func resolveDevScriptPath() -> String? {
-        let args = ProcessInfo.processInfo.arguments
-        guard args.contains("--dev") else { return nil }
-
         let cwd = FileManager.default.currentDirectoryPath
-        let distPath = (cwd as NSString).appendingPathComponent("dist/app.js")
+        guard let distPath = AppConfiguration.devScript(arguments: ProcessInfo.processInfo.arguments, directory: cwd) else { return nil }
 
         guard FileManager.default.fileExists(atPath: distPath) else {
-            print("[Dev] Warning: dist/app.js not found at \(distPath)")
-            print("[Dev] Run 'pnpm run dev' first to start the Vite watcher.")
+            print("[Dev] Warning: JS bundle not found at \(distPath)")
+            print("[Dev] Run 'tm dev --macos' to build and watch the application.")
             return nil
         }
 

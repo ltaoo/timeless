@@ -6,7 +6,7 @@
   "scripts": {
     "build": "vite build",
     "dev": "vite build --watch --mode development",
-    "build:host": "cmake -S ../../packages/timeless-windows/native -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build --config Release --target timeless-windows timeless_windows_test --parallel",
+    "build:host": "cmake -S ../../packages/timeless-windows/native -B build -DCMAKE_BUILD_TYPE=Release -DTIMELESS_APP_BUNDLE=dist/app.js && cmake --build build --config Release --target timeless-windows timeless_windows_test --parallel",
     "test:host": "ctest --test-dir build -C Release --output-on-failure",
     "start": "powershell -NoProfile -Command \"& (Get-ChildItem build -Recurse -Filter timeless-windows.exe | Select-Object -First 1).FullName --dev dist/app.js\""
   },

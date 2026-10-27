@@ -1,0 +1,32 @@
+{
+  "app": {
+    "name": "timeless-shadcn",
+    "title": "Timeless Shadcn",
+    "version": "1.0.0",
+    "buildNumber": "1",
+    "identifier": "com.timeless.web-shadcn",
+    "description": "Timeless shared shadcn component examples"
+  },
+  "window": {
+    "width": 1200,
+    "height": 800,
+    "minWidth": 640,
+    "minHeight": 480,
+    "resizable": true
+  },
+  "platforms": {
+    "macos": {
+      "viteConfig": "vite.macos.config.ts",
+      "bundle": "dist/macos/app.js",
+      "minimumSystemVersion": "13.0",
+      "category": "public.app-category.developer-tools"
+    },
+    "web": {
+      "viteConfig": "vite.simple.config.ts",
+      "startUrl": "/index.simple.html"
+    },
+    "windows": {
+      "companyName": "Timeless"
+    }
+  }
+}

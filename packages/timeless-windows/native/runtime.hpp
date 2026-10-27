@@ -91,6 +91,7 @@ public:
   Runtime(const Runtime &) = delete;
   Runtime &operator=(const Runtime &) = delete;
   void load(const std::string &filename);
+  void load(const std::string &source, const std::string &filename);
   void evaluate(const std::string &source,
                 const std::string &filename = "app.js");
   void pump();

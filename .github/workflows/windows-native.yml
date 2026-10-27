@@ -67,7 +67,6 @@ jobs:
           name: timeless-windows-x64
           path: |
             apps/windows-demo/build/Release/timeless-windows.exe
-            apps/windows-demo/build/Release/app.js
             apps/windows-demo/build/Release/*LICENSE.txt
             apps/web-shadcn/dist/windows/app.js
           if-no-files-found: error

@@ -7,6 +7,7 @@ import {
   mkdtempSync,
   renameSync,
   rmSync,
+  statSync,
 } from "node:fs";
 import { basename, dirname, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -17,6 +18,11 @@ const { values } = parseArgs({
     output: { type: "string" },
     name: { type: "string", default: "Timeless" },
     identifier: { type: "string", default: "com.timeless.application" },
+    configuration: { type: "string", default: "release" },
+    plist: { type: "string" },
+    "runtime-config": { type: "string" },
+    icon: { type: "string" },
+    entitlements: { type: "string" },
   },
 });
 if (process.platform !== "darwin")
@@ -32,6 +38,18 @@ if (!output.endsWith(".app") || basename(output) === ".app")
 if (!existsSync(bundle)) throw Error(`JS bundle does not exist: ${bundle}`);
 if (!/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(values.identifier))
   throw Error("Invalid bundle identifier");
+if (!["debug", "release"].includes(values.configuration))
+  throw Error("configuration must be debug or release");
+for (const key of ["plist", "runtime-config", "icon", "entitlements"]) {
+  if (
+    values[key] &&
+    (!existsSync(values[key]) || !statSync(values[key]).isFile())
+  )
+    throw Error(`${key} file does not exist: ${values[key]}`);
+}
+const source = resolve(bundle);
+if (source === output || source.startsWith(output + "/"))
+  throw Error("The input JS bundle must not be inside the output application");
 
 const native = resolve(import.meta.dirname, "../native");
 function run(command, args, options = {}) {
@@ -40,10 +58,17 @@ function run(command, args, options = {}) {
   if (result.status !== 0) throw Error(`${command} failed (${result.status})`);
   return result.stdout;
 }
-run("swift", ["build", "--package-path", native, "-c", "release"]);
+run("swift", ["build", "--package-path", native, "-c", values.configuration]);
 const binaryDir = run(
   "swift",
-  ["build", "--package-path", native, "-c", "release", "--show-bin-path"],
+  [
+    "build",
+    "--package-path",
+    native,
+    "-c",
+    values.configuration,
+    "--show-bin-path",
+  ],
   { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
 ).trim();
 mkdirSync(dirname(output), { recursive: true });
@@ -59,6 +84,10 @@ try {
     resolve(contents, "MacOS/TimelessMacOS"),
   );
   copyFileSync(bundle, resolve(resources, "app.js"));
+  if (values["runtime-config"])
+    copyFileSync(values["runtime-config"], resolve(resources, "tm.json"));
+  if (values.icon)
+    copyFileSync(values.icon, resolve(resources, "AppIcon.icns"));
   const yogaLicense = resolve(native, ".build/checkouts/yoga/LICENSE");
   if (existsSync(yogaLicense))
     copyFileSync(yogaLicense, resolve(resources, "YOGA-LICENSE.txt"));
@@ -77,16 +106,26 @@ try {
     NSHighResolutionCapable: true,
     NSPrincipalClass: "NSApplication",
   };
-  run(
-    "/usr/bin/plutil",
-    ["-convert", "xml1", "-o", resolve(contents, "Info.plist"), "-"],
-    { input: JSON.stringify(metadata), stdio: ["pipe", "inherit", "inherit"] },
-  );
+  if (values.plist) {
+    run("/usr/bin/plutil", ["-lint", values.plist]);
+    copyFileSync(values.plist, resolve(contents, "Info.plist"));
+  } else
+    run(
+      "/usr/bin/plutil",
+      ["-convert", "xml1", "-o", resolve(contents, "Info.plist"), "-"],
+      {
+        input: JSON.stringify(metadata),
+        stdio: ["pipe", "inherit", "inherit"],
+      },
+    );
   run("/usr/bin/codesign", [
     "--force",
     "--sign",
     "-",
     "--timestamp=none",
+    ...(values.entitlements
+      ? ["--entitlements", resolve(values.entitlements)]
+      : []),
     staged,
   ]);
   run("/usr/bin/codesign", ["--verify", "--deep", "--strict", staged]);

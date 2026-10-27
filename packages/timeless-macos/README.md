@@ -22,7 +22,7 @@ timeless-macos --bundle dist/app.js --output "build/My Application.app" \
 
 命令使用本机 Swift Release 构建、复制 JS 和许可证、生成 Info.plist，并进行本地 ad-hoc 签名与校验。编译和签名成功后才替换旧产物。产物架构与当前 Mac 一致，最低系统版本 macOS 13；发布给其他用户前仍需 Developer ID 签名和公证。
 
-开发时可在应用目录运行 `swift run --package-path <native目录> TimelessMacOS --dev`，宿主读取当前目录的 `dist/app.js`。生产应用读取 `.app/Contents/Resources/app.js`。
+推荐在应用目录配置 `.tm.json` 后使用 `tm dev --macos` / `tm build --macos`，统一处理 Vite、窗口配置、图标与打包，见 [CLI 说明](../cli/README.md)。开发时也可运行 `swift run --package-path <native目录> TimelessMacOS --dev <bundle路径>`；省略路径时保留读取当前目录 `dist/app.js` 的兼容行为。生产应用读取 `.app/Contents/Resources/app.js`，窗口尺寸读取资源中的 `tm.json`。
 
 在仓库中验证宿主：
 

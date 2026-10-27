@@ -1,5 +1,9 @@
 # Timeless Windows
 
+配置 `.tm.json` 后可运行 `tm build --windows`，统一构建项目 JS、应用资源与 Windows x64 EXE。原生 Windows 使用 CMake / C++ 工具链，macOS / Linux 使用 Docker / MinGW，见 [CLI](../cli/README.md) 与 [小讯项目](../../apps/xiaoxunrss/README.md)。生成的 `tm-config.h` 控制窗口标题、尺寸和应用标识，`app.rc` 将版本、manifest 与图标编译进 EXE。
+
+生产打包将 JS 作为 Windows RCDATA 资源内嵌，直接从内存加载，无需释放临时脚本或携带 `app.js`。默认启动使用内嵌资源；显式传入脚本路径或 `--dev <bundle>` 时使用外部文件，开发监听行为保持不变。项目配置与生成的 `tm.json` 仅用于开发 / 构建，发布目录仅包含 EXE 和许可证文件。直接使用 CMake 时通过 `-DTIMELESS_APP_BUNDLE=<绝对 JS 路径>` 启用内嵌，未设置时继续读取 EXE 旁的 `app.js`。
+
 Windows 原生宿主：QuickJS 执行业务 JS，Yoga 计算布局，Win32 承载窗口与交互，Direct2D / DirectWrite 绘制 Timeless 外观和文字。复用 `@timeless/timeless-native` 的节点、响应式行为和 `.native.css` 样式协议。
 
 当前实现需要 Windows 10 1703+。支持 View、Text、Button、Input、Textarea、NumberInput、ScrollView、Select、Checkbox、Radio、Row、Column、AspectRatio，以及 For / Show / Fragment 等逻辑容器。现已接入共享 shadcn 示例所需的 SVG Icon、位图 Image、Form、Table、CSS Grid、浮层、虚拟列表和单次关键帧动画。SplitView / TabView 暂仅支持解码和布局。
@@ -18,7 +22,7 @@ pnpm --filter @timeless/windows-demo build:host
 pnpm --filter @timeless/windows-demo start
 ```
 
-CMake 首次配置会下载固定版本的 QuickJS-NG、Yoga 和 NanoSVG。使用 Visual Studio 默认生成器时，程序在 `apps/windows-demo/build/Release/timeless-windows.exe`；同目录的 `app.js` 是应用 bundle，两者一起复制即可运行。直接双击 `.exe` 会读取旁边的 `app.js`。
+CMake 首次配置会下载固定版本的 QuickJS-NG、Yoga 和 NanoSVG。使用 Visual Studio 默认生成器时，程序在 `apps/windows-demo/build/Release/timeless-windows.exe`；示例的 `build:host` 同样内嵌生产 JS，直接双击即可启动。
 
 可显式指定其他应用 bundle：
 
@@ -92,12 +96,16 @@ pnpm --filter @timeless/windows-demo dev
 pnpm --filter @timeless/windows-demo test:host
 ```
 
-CTest 包含两项：
+CTest 包含以下测试，控件测试仅在 Windows 上注册：
 
+- `windows-rendering`：验证空闲无唤醒、定时器取消、尺寸变化复用场景，以及连续 100 个动画帧不重建 Yoga 或重复测量文字；错误快照保留有效场景。
+- `windows-embedded-application` / `windows-external-application`：启用内嵌构建时验证直接启动与 `--dev <bundle>` 外部脚本启动。
+- `windows-shadcn` / `windows-shadcn-controls`：共享 shadcn 页面、交互和布局；后者使用真实 HWND。
+- `windows-rich-text`：真实 QuickJS 验证富文本及响应式片段更新。
 - `windows-runtime`：真实 QuickJS 执行 bundle，验证 class、文本、表单值、动态选项、禁用项、勾选与分组单选、滚动范围和偏移、输入、布局、定时器、Promise、错误处理和 HMR；文本测量使用确定性的测试回调。
-- `windows-controls`：隐藏窗口内创建真实 HWND，验证 owner-draw 按钮、鼠标 hover、Enter、原生 EDIT / COMBOBOX / Checkbox / Radio、选项键盘导航、嵌套 HWND、滚动条和滚轮、尺寸变化、可访问名称和 Direct2D 绘制。
+- `windows-controls`：隐藏窗口内创建真实 HWND，验证 owner-draw 按钮、鼠标 hover、Enter、原生 EDIT / COMBOBOX / Checkbox / Radio、选项键盘导航、嵌套 HWND、滚动条和滚轮、尺寸变化、可访问名称、DirectWrite 布局缓存失效和 Direct2D 绘制。
 
-[Windows CI](../../.github/workflows/windows-native.yml) 使用 MSVC 构建并执行这两项测试，成功时生成 `.exe` 与 `app.js` 构建附件。新增 workflow 不代表它已经在当前分支执行。
+[Windows CI](../../.github/workflows/windows-native.yml) 使用 MSVC 构建并执行这些测试，成功时生成内嵌脚本的 `.exe` 与许可证附件。新增 workflow 不代表它已经在当前分支执行。
 
 macOS / Linux 可以构建和运行公共 C++ 桥接测试：
 

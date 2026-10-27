@@ -184,6 +184,12 @@ void Runtime::load(const std::string &filename) {
   file.seekg(0);
   if (!file.read(source.data(), size))
     throw std::runtime_error("Cannot read bundle: " + filename);
+  load(source, filename);
+}
+
+void Runtime::load(const std::string &source, const std::string &filename) {
+  if (source.size() > 64 * 1024 * 1024)
+    throw std::runtime_error("Bundle must be at most 64 MiB");
   timers_.clear();
   evaluate(source, filename);
   if (!JS_IsObject(root_object_))

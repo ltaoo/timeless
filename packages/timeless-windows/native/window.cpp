@@ -1,6 +1,9 @@
 #include "runtime.hpp"
 #include "tests/shared_shadcn.hpp"
 #include <windows.h>
+#if __has_include("tm-config.h")
+#include "tm-config.h"
+#endif
 
 #include <algorithm>
 #include <charconv>
@@ -36,6 +39,21 @@ using Microsoft::WRL::ComPtr;
 using timeless::Node;
 
 namespace {
+#ifdef TIMELESS_EMBEDDED_BUNDLE
+std::string embedded_bundle() {
+  auto module = GetModuleHandleW(nullptr);
+  auto resource = FindResourceW(module, L"TIMELESS_APP_BUNDLE", RT_RCDATA);
+  if (!resource) throw std::runtime_error("Cannot find embedded app.js");
+  auto size = SizeofResource(module, resource);
+  if (!size || size > 64 * 1024 * 1024)
+    throw std::runtime_error("Embedded bundle must be nonempty and at most 64 MiB");
+  auto loaded = LoadResource(module, resource);
+  auto data = loaded ? static_cast<const char *>(LockResource(loaded)) : nullptr;
+  if (!data) throw std::runtime_error("Cannot read embedded app.js");
+  return std::string(data, size);
+}
+#endif
+
 void check(HRESULT result, const std::source_location location = std::source_location::current()) {
   if (FAILED(result))
     throw std::runtime_error(
@@ -1374,6 +1392,17 @@ class Window {
 
   LRESULT message(UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
+#ifdef TIMELESS_WINDOW_CONFIGURED
+    case WM_GETMINMAXINFO: {
+      auto limits = reinterpret_cast<MINMAXINFO *>(lparam);
+      const auto dpi = GetDpiForWindow(window_);
+      RECT minimum{0, 0, MulDiv(TIMELESS_WINDOW_MIN_WIDTH, dpi, 96), MulDiv(TIMELESS_WINDOW_MIN_HEIGHT, dpi, 96)};
+      AdjustWindowRectExForDpi(&minimum, static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE)), FALSE, WS_EX_CONTROLPARENT, dpi);
+      limits->ptMinTrackSize.x = minimum.right - minimum.left;
+      limits->ptMinTrackSize.y = minimum.bottom - minimum.top;
+      return 0;
+    }
+#endif
     case WM_CREATE:
       return 0;
     case WM_ERASEBKGND:
@@ -1582,7 +1611,7 @@ class Window {
   }
 
 public:
-  Window(const std::string &bundle, bool dev, bool test)
+  Window(const std::string &bundle, bool dev, bool test, bool embedded)
       : bundle_(bundle), dev_(dev), quiet_(test) {
     if (test) runtime_.turn_budget = std::chrono::seconds(30);
     check(D2D1CreateFactory(
@@ -1619,16 +1648,37 @@ public:
     type.hInstance = GetModuleHandleW(nullptr);
     type.lpszClassName = L"TimelessWindowsHost";
     type.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    type.hIcon = LoadIconW(type.hInstance, MAKEINTRESOURCEW(1));
     if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
       throw std::runtime_error("Cannot register window class");
+    const wchar_t *title = L"Timeless Windows";
+    DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
+    RECT frame{0, 0, 860, 680};
+#ifdef TIMELESS_WINDOW_CONFIGURED
+    title = TIMELESS_APP_TITLE;
+    SetCurrentProcessExplicitAppUserModelID(TIMELESS_APP_IDENTIFIER);
+    if (!TIMELESS_WINDOW_RESIZABLE) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    const auto dpi = GetDpiForSystem();
+    frame.right = MulDiv(TIMELESS_WINDOW_WIDTH, dpi, 96);
+    frame.bottom = MulDiv(TIMELESS_WINDOW_HEIGHT, dpi, 96);
+    AdjustWindowRectExForDpi(&frame, style, FALSE, WS_EX_CONTROLPARENT, dpi);
+#endif
     if (!CreateWindowExW(
-            WS_EX_CONTROLPARENT, type.lpszClassName, L"Timeless Windows",
-            WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, CW_USEDEFAULT, CW_USEDEFAULT,
-            860, 680, nullptr, nullptr, type.hInstance, this))
+            WS_EX_CONTROLPARENT, type.lpszClassName, title,
+            style, CW_USEDEFAULT, CW_USEDEFAULT,
+            frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, type.hInstance, this))
       throw std::runtime_error("Cannot create Timeless window");
-    runtime_.load(bundle_);
-    modified_ = std::filesystem::last_write_time(timeless::file_path(bundle_));
-    observed_ = modified_;
+#ifdef TIMELESS_EMBEDDED_BUNDLE
+    if (embedded) runtime_.load(embedded_bundle(), bundle_);
+    else
+#else
+    (void)embedded;
+#endif
+      runtime_.load(bundle_);
+    if (dev_) {
+      modified_ = std::filesystem::last_write_time(timeless::file_path(bundle_));
+      observed_ = modified_;
+    }
     refresh();
   }
   ~Window() {
@@ -1753,6 +1803,17 @@ public:
     if (result < 0)
       throw std::runtime_error("Windows message loop failed");
     return static_cast<int>(message.wParam);
+  }
+  void test_application() {
+    ShowWindow(window_, SW_SHOWNOACTIVATE);
+    UpdateWindow(window_);
+    if (failed_ || !runtime_.root()) throw std::runtime_error("Application did not render a root view");
+    wchar_t title[512]{};
+    GetWindowTextW(window_, title, 512);
+#ifdef TIMELESS_WINDOW_CONFIGURED
+    if (std::wstring(title) != TIMELESS_APP_TITLE) throw std::runtime_error("Application title does not match tm configuration");
+#endif
+    std::cout << "Application ready: " << utf8(title) << '\n';
   }
   void test() {
     auto require = [](bool value, const char *text) {
@@ -2070,6 +2131,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   int result = 1;
   bool test = false;
   bool shared_test = false;
+  bool application_test = false;
   try {
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     if (!InitCommonControlsEx(&controls))
@@ -2088,10 +2150,16 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         test = true;
       else if (argument == L"--test-shadcn")
         test = shared_test = true;
+      else if (argument == L"--test-application")
+        test = application_test = true;
       else
         bundle = utf8(argument);
     }
     LocalFree(argv);
+    bool embedded = false;
+#ifdef TIMELESS_EMBEDDED_BUNDLE
+    embedded = bundle.empty() && !dev;
+#endif
     if (bundle.empty()) {
       std::wstring executable(32768, L'\0');
       DWORD count = GetModuleFileNameW(nullptr, executable.data(),
@@ -2103,9 +2171,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
           utf8((std::filesystem::path(executable).parent_path() / L"app.js")
                    .wstring());
     }
-    Window window(bundle, dev, test);
+    Window window(bundle, dev, test, embedded);
     if (test) {
-      if (shared_test) window.test_shadcn(); else window.test();
+      if (application_test) window.test_application(); else if (shared_test) window.test_shadcn(); else window.test();
       result = 0;
     } else
       result = window.run();
