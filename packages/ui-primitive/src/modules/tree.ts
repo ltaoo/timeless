@@ -8,8 +8,8 @@
  *
  * ## 三条不能违反的约定
  *
- * 1. **行只订阅「纯样式」ref。**`flattenTree` 把行的结构字段（depth / collapsed /
- *    子节点数 / _path）全编进了 key，所以行可以只读快照、完全不订阅结构性 ref。
+ * 1. **行的结构由 key 固定。**`flattenTree` 的 key 控制结构变化时的重建；Native
+ *    只在层级、箭头、引导线及禁用状态相同的行之间复用，通过独立 rowSource 更新内容。
  *    这是必须的：`ref.notify` / `computed._notify` 都是**直接遍历订阅者数组**，行被
  *    卸载时的同步 `destroy` 会 `splice` 掉自己，让排在后面的订阅者整批被跳过 ——
  *    表现为「折叠全部」后部分目录的箭头再也不跟着变。
@@ -58,6 +58,7 @@ import {
   Portal,
   ref,
   refobj,
+  resolve_children,
   Show,
   View,
 } from "../core";
@@ -193,7 +194,7 @@ export type TreeVisualState = {
 // ---------------------------------------------------------------------------
 
 /**
- * 拖拽结束后浏览器会同步补一个 click —— 不吞掉就会顺带折叠/展开行。
+ * 拖拽结束后浏览器会同步补一个 click —— 不吞掉就会顺带改变选中行。
  *
  * 置位后立刻排一个 `setTimeout(0)` 复位：click 与 pointerup 在同一个任务里，
  * 必然先于定时器回调执行，所以只影响紧跟拖拽的那一次 click。若把复位交给
@@ -315,17 +316,19 @@ export type TreeRowProps = {
   store: TreeCore;
   runtime: TreeRuntime;
   row: TreeRow;
+  /** Live data for a reusable row; its shape is fixed by the list template key. */
+  rowSource?: Ref<TreeRow>;
   index?: number;
   classes?: TreeClassNames;
   /** 每层缩进 px */
   indent?: number;
   /** 是否渲染折叠箭头 */
   collapsible?: boolean;
-  /** 目录 / 叶子图标；不传用 `folder` / `file` */
-  renderIcon?: (node: TreeNode, is_dir: boolean) => ViewChildren;
+  /** 目录 / 叶子图标；第三个参数为折叠状态，不传用 `folder` / `folder-open` / `file` */
+  renderIcon?: (node: TreeNode, is_dir: boolean, collapsed?: boolean) => ViewChildren;
   /** 右侧 meta；不传则目录显示「N 项」、叶子留空 */
   renderMeta?: (node: TreeNode, is_dir: boolean) => ViewChildren;
-  /** 覆盖默认的「选中 + 目录折叠」行点击行为 */
+  /** 覆盖默认的选中行点击行为 */
   onRowClick?: (node: TreeNode, id: string) => void;
 };
 
@@ -343,18 +346,18 @@ export function Row(props: TreeRowProps): TimelessElement {
   } = props;
 
   const node = row.node;
-  const id = String(node._id || "");
   const depth = row.depth || 0;
   const is_dir = isDirectory(node);
   const is_collapsed = Boolean(row.collapsed);
-  const label = nodeLabel(node);
   const disabled = node.disabled === true;
+  const row_source = props.rowSource ?? ref(row);
+  const id_ = computed(row_source, (value) => String(value.node._id || ""));
+  const label_ = computed(row_source, (value) => nodeLabel(value.node));
 
-  // 行是**只读快照**：名称 / 层级 / 折叠 / 计数 / 路径全部在建行时读一次（见文件头）。
-  // 唯一订阅的是「纯样式」ref —— 它们变化只会改类的拼法，不会卸载任何一行。
+  // 同一复用模板只更新内容和样式；层级、箭头及引导线形状保持不变。
   const visual_ = derive(
-    [runtime.drop_target_, runtime.dragging_node_],
-    (target, dragging) => visualState(target, dragging, id, is_dir),
+    [runtime.drop_target_, runtime.dragging_node_, row_source],
+    (target, dragging, current) => visualState(target, dragging, String(current.node._id || ""), is_dir),
   );
 
   const row_state_class_ = computed(visual_, (v) => {
@@ -366,8 +369,8 @@ export function Row(props: TreeRowProps): TimelessElement {
     return list.join(" ");
   });
 
-  const selected_class_ = computed(runtime.selected_, (set) =>
-    set.has(id) && classes.rowSelected ? classes.rowSelected : "",
+  const selected_class_ = derive([runtime.selected_, row_source], (set, current) =>
+    set.has(String(current.node._id || "")) && classes.rowSelected ? classes.rowSelected : "",
   );
 
   const row_class_ = classNames([
@@ -377,14 +380,11 @@ export function Row(props: TreeRowProps): TimelessElement {
     disabled ? classes.rowDisabled : "",
   ]);
 
-  const before_class_ = computed(visual_, (v) =>
-    v.before && classes.lineBefore ? classes.lineBefore : "",
+  const line_state_class_ = computed(visual_, (v) =>
+    (v.before ? classes.lineBefore : v.after ? classes.lineAfter : "") ?? "",
   );
-  const after_class_ = computed(visual_, (v) =>
-    v.after && classes.lineAfter ? classes.lineAfter : "",
-  );
-  const line_before_ = classNames([classes.line, before_class_]);
-  const line_after_ = classNames([classes.line, after_class_]);
+  const line_class_ = classNames([classes.line, line_state_class_]);
+  const line_position_ = computed(visual_, (v) => v.before ? "before" : "after");
 
   // 层级引导线：行没有「子树容器」可挂竖线，所以每一行自己画出「穿过本行」的那几段。
   // 深度为 d 的行在祖先层级 level ∈ [0, d) 上各画一段，上下相接就拼成连续竖线。
@@ -393,23 +393,19 @@ export function Row(props: TreeRowProps): TimelessElement {
   const guides: ViewChildren = [];
   if (classes.guide) {
     const mask = row.guides || [];
-    // 与行的 padding-left 用同一套 clamp：深度超过 MAX_INDENT_PX 后箭头不再右移，
-    // 不压上限的话深层级的线会跑到内容区里、压住本行自己的箭头。
+    // 以本行图标为定位原点，按实际缩进回退到祖先图标的中心。
     const content_left = Math.min(depth * indent, MAX_INDENT_PX);
     for (let level = 0; level < mask.length; level += 1) {
       if (!mask[level]) continue;
-      // 线落在缩进槽中间，与祖先的折叠箭头近似对齐。
-      const x = Math.min(
-        level * indent + indent / 2,
-        content_left - indent / 2,
-      );
+      const ancestor_left = Math.min(level * indent, MAX_INDENT_PX);
+      if (ancestor_left >= content_left) continue;
       guides.push(
         View(
           {
             class: classes.guide,
             // 值必须带单位：viewStyleToCssText 原样输出 `key: value`，不补单位。
-            style: { left: `${x}px` },
-            attributes: { "data-tree-guide": String(level), "aria-hidden": "true" },
+            style: { left: "50%", "margin-left": `${ancestor_left - content_left - 0.5}px` },
+            attributes: { n: "tree-guide", "data-tree-guide": String(level), "aria-hidden": "true" },
           },
           [],
         ),
@@ -423,10 +419,10 @@ export function Row(props: TreeRowProps): TimelessElement {
           View(
             {
               class: classes.caret,
-              attributes: { "data-tree-caret": id },
+              attributes: { n: "tree-caret", "data-tree-caret": id_ },
               onClick(e) {
                 e.stopPropagation();
-                store.toggleExpand(id);
+                store.toggleExpand(id_.value);
               },
             },
             [
@@ -434,30 +430,44 @@ export function Row(props: TreeRowProps): TimelessElement {
                 name: is_collapsed ? "chevron-right" : "chevron-down",
                 size: 14,
                 class: classes.caretIcon,
+                attributes: { n: "tree-caret-icon" },
               }),
             ],
           ),
         ]
-      : [];
+      : collapsible
+        ? [View({
+            class: classes.caret,
+            style: { visibility: "hidden" },
+            attributes: { n: "tree-caret-placeholder", "aria-hidden": "true" },
+          }, [])]
+        : [];
 
   const icon: ViewChildren = [
     View(
-      { class: classes.icon },
-      renderIcon ? renderIcon(node, is_dir) : [Icon({ name: is_dir ? "folder" : "file", size: 15 })],
+      {
+        class: classes.icon,
+        style: { position: "relative", "align-self": "stretch" },
+        attributes: { n: "tree-icon" },
+      },
+      [
+        ...guides,
+        ...(renderIcon ? resolve_children(renderIcon(node, is_dir, is_collapsed)) ?? [] : [Icon({ name: is_dir ? (is_collapsed ? "folder" : "folder-open") : "file", size: 15, attributes: { n: "tree-node-icon" } })]),
+      ],
     ),
   ];
 
-  const meta: ViewChildren = [
+  const meta: ViewChildren = renderMeta || is_dir ? [
     View(
-      { class: classes.meta },
+      { class: classes.meta, attributes: { n: "tree-meta" } },
       renderMeta
         ? renderMeta(node, is_dir)
-        : [is_dir ? `${(node.children || []).length} 项` : ""],
+        : [computed(row_source, (value) => `${(value.node.children || []).length} 项`)],
     ),
-  ];
+  ] : [];
 
   const checkbox: ViewChildren = store.checkable
-    ? [Checkbox({ store, runtime, node, classes })]
+    ? [Checkbox({ store, runtime, node, classes, rowSource: row_source })]
     : [];
 
   return View(
@@ -465,45 +475,41 @@ export function Row(props: TreeRowProps): TimelessElement {
       class: row_class_,
       style: { "padding-left": `${Math.min(depth * indent, MAX_INDENT_PX)}px` },
       attributes: {
-        "data-tree-row-id": id,
-        title: label,
+        "data-tree-row-id": id_,
+        title: label_,
         n: "tree-row",
       },
       onClick() {
-        // 拖拽结束后的那一次 click 不能触发选中 / 折叠。
+        // 拖拽结束后的那一次 click 不能改变选中项。
         if (runtime.click_guard.consume()) return;
         if (disabled) return;
         if (onRowClick) {
-          onRowClick(node, id);
+          onRowClick(row_source.value.node, id_.value);
           return;
         }
-        store.clickNode(id);
+        store.clickNode(id_.value);
       },
       onUnmounted() {
         row_class_.destroy?.();
-        line_before_.destroy?.();
-        line_after_.destroy?.();
+        line_class_.destroy?.();
+        line_state_class_.destroy?.();
+        line_position_.destroy?.();
         row_state_class_.destroy?.();
         selected_class_.destroy?.();
-        before_class_.destroy?.();
-        after_class_.destroy?.();
         visual_.destroy?.();
+        id_.destroy();
+        label_.destroy();
+        if (!props.rowSource) row_source.destroy();
       },
     },
     [
-      // 引导线在最前：落点指示线仍画在竖线之上。
-      ...guides,
-      View(
-        { class: line_before_, attributes: { "data-tree-line": "before" } },
-        [],
-      ),
       ...caret,
       ...icon,
-      View({ class: classes.title }, [label]),
+      View({ class: classes.title, attributes: { n: "tree-title" } }, [label_]),
       ...meta,
       ...checkbox,
       View(
-        { class: line_after_, attributes: { "data-tree-line": "after" } },
+        { class: line_class_, attributes: { n: "tree-drop-indicator", "data-tree-line": line_position_ } },
         [],
       ),
     ],
@@ -514,6 +520,7 @@ export type TreeCheckboxProps = {
   store: TreeCore;
   runtime: TreeRuntime;
   node: TreeNode;
+  rowSource?: Ref<TreeRow>;
   classes?: TreeClassNames;
 };
 
@@ -523,11 +530,13 @@ export type TreeCheckboxProps = {
  */
 export function Checkbox(props: TreeCheckboxProps): TimelessElement {
   const { store, runtime, node, classes = {} } = props;
-  const id = String(node._id || "");
+  const id_ = props.rowSource
+    ? computed(props.rowSource, (value) => String(value.node._id || ""))
+    : ref(String(node._id || ""));
 
   const state_ = derive(
-    [runtime.checked_, runtime.half_checked_],
-    (checked, half) => {
+    [runtime.checked_, runtime.half_checked_, id_],
+    (checked, half, id) => {
       const on = checked.has(id);
       return {
         checked: on,
@@ -550,8 +559,11 @@ export function Checkbox(props: TreeCheckboxProps): TimelessElement {
     {
       class: box_class_,
       attributes: {
+        tabindex: node.disabled ? -1 : 0,
+        "aria-disabled": node.disabled ? "true" : "false",
+        n: "tree-checkbox",
         role: "checkbox",
-        "data-tree-check-id": id,
+        "data-tree-check-id": id_,
         "aria-checked": computed(state_, (s) =>
           s.checked ? "true" : s.half ? "mixed" : "false",
         ),
@@ -559,14 +571,27 @@ export function Checkbox(props: TreeCheckboxProps): TimelessElement {
       onClick(e) {
         // 点勾选框不应当顺带选中行 / 折叠目录。
         e.stopPropagation();
-        store.check(id);
+        store.check(id_.value);
+      },
+      onKeyDown(event) {
+        if (event.key !== " " && event.key !== "Enter") return;
+        event.preventDefault(); event.stopPropagation(); store.check(id_.value);
       },
       onUnmounted() {
         box_class_.destroy?.();
         state_.destroy?.();
+        id_.destroy();
       },
     },
-    [Indicator({ classes })],
+    [View({
+      class: classes.checkboxBox,
+      attributes: { n: "tree-checkbox-box" },
+    }, [Icon({
+      name: computed(state_, (s) => s.half ? "minus" : "check"),
+      size: 12,
+      style: { color: "#fff", visibility: computed(state_, (s) => s.checked || s.half ? "visible" : "hidden") },
+      attributes: { n: "tree-checkbox-mark", "aria-hidden": "true" },
+    })])],
   );
 }
 
@@ -574,8 +599,8 @@ export function Checkbox(props: TreeCheckboxProps): TimelessElement {
 export function Indicator(props: { classes?: TreeClassNames }): TimelessElement {
   const { classes = {} } = props;
   return View(
-    { class: classes.checkboxBox },
-    [View({ class: classes.checkboxIndicator }, [])],
+    { class: classes.checkboxBox, attributes: { n: "tree-checkbox-box" } },
+    [View({ class: classes.checkboxIndicator, attributes: { n: "tree-checkbox-indicator" } }, [])],
   );
 }
 
@@ -605,7 +630,7 @@ export function Hint(props: {
 export type TreeGhostProps = {
   runtime: TreeRuntime;
   classes?: TreeClassNames;
-  renderIcon?: (node: TreeNode, is_dir: boolean) => ViewChildren;
+  renderIcon?: TreeRowProps["renderIcon"];
   /** 见 `TreeRootProps.ghostRow`。 */
   ghostRow?: boolean;
 };
@@ -621,7 +646,8 @@ export type TreeGhostProps = {
  * `[data-tree-row-id]` 这类属性找「真行」，留着副本就会被误判成一行。
  * 监听器不会被 `cloneNode` 复制，所以点击 / 指针行为本来就不会跟着走。
  */
-function snapshot_row(el: HTMLElement): HTMLElement {
+function snapshot_row(el: HTMLElement): HTMLElement | null {
+  if (typeof el.cloneNode !== "function") return null;
   const copy = el.cloneNode(true) as HTMLElement;
   copy.setAttribute("aria-hidden", "true");
   for (const node of [copy, ...Array.from(copy.querySelectorAll("*"))]) {
@@ -643,14 +669,15 @@ export function Ghost(props: TreeGhostProps): TimelessElement {
   // 快照缺失（宿主关掉了 ghostRow）时退回紧凑卡片。
   const copy = ghostRow ? runtime.ghost_copy : null;
 
-  return Portal({}, [
+  return Portal({ attributes: { n: "tree-ghost-portal" } }, [
     View(
       {
         class: classes.ghost,
         style: derive([runtime.ghost_], (box) => ({
-          transform: `translate3d(${Math.round(box.x)}px, ${Math.round(
-            box.y,
-          )}px, 0)`,
+          position: "fixed",
+          "pointer-events": "none",
+          left: `${Math.round(box.x)}px`,
+          top: `${Math.round(box.y)}px`,
           width: box.width ? `${Math.round(box.width)}px` : undefined,
           // 快照模式连高度一起锁定：副本自带行高，外层再给一次是为了让
           // 「浮层盒子」与原行的 rect 严格相等（库的 padding / border 收边不会改变它）。
@@ -669,12 +696,12 @@ export function Ghost(props: TreeGhostProps): TimelessElement {
         ? []
         : [
             View(
-              { class: classes.icon },
+              { class: classes.icon, attributes: { n: "tree-icon" } },
               renderIcon
                 ? renderIcon(node, is_dir)
-                : [Icon({ name: is_dir ? "folder" : "file", size: 15 })],
+                : [Icon({ name: is_dir ? "folder" : "file", size: 15, attributes: { n: "tree-node-icon" } })],
             ),
-            View({ class: classes.ghostTitle }, [nodeLabel(node) || "根目录"]),
+            View({ class: classes.ghostTitle, attributes: { n: "tree-ghost-title" } }, [nodeLabel(node) || "根目录"]),
           ],
     ),
   ]);
@@ -702,7 +729,7 @@ export type TreeScrollProps = {
   indent?: number;
   collapsible?: boolean;
   renderRow?: (props: TreeRowProps) => ViewChildren;
-  renderIcon?: (node: TreeNode, is_dir: boolean) => ViewChildren;
+  renderIcon?: TreeRowProps["renderIcon"];
   renderMeta?: (node: TreeNode, is_dir: boolean) => ViewChildren;
 };
 
@@ -733,6 +760,9 @@ export function Scroll(props: TreeScrollProps): TimelessElement {
     // flattenTree 编好的复合 key（`BoxProps.key?: string|number` 与函数形式冲突，
     // 传函数过不了类型）。
     key: "key",
+    recycle: renderRow || renderIcon || renderMeta ? undefined : (item) => JSON.stringify([
+      isDirectory(item.node), item.depth, item.collapsed, item.guides, item.node.disabled === true,
+    ]),
     itemHeight,
     buffer,
     // 底部留白就是「移到根级末尾」的可落点区。
@@ -749,6 +779,7 @@ export function Scroll(props: TreeScrollProps): TimelessElement {
         store,
         runtime,
         row: item.value as unknown as TreeRow,
+        rowSource: item as unknown as Ref<TreeRow>,
         index: index.value,
         classes,
         indent,
@@ -783,7 +814,7 @@ export type TreeRootProps = {
   /** 默认操作提示（没在拖拽时显示） */
   hintText?: string;
   /** 目录 / 叶子图标 */
-  renderIcon?: (node: TreeNode, is_dir: boolean) => ViewChildren;
+  renderIcon?: TreeRowProps["renderIcon"];
   /** 右侧 meta */
   renderMeta?: (node: TreeNode, is_dir: boolean) => ViewChildren;
   /** 整体替换行渲染（app 层用它注入文件图标 / 体积格式化） */
@@ -850,7 +881,7 @@ export function Root(
   listener$.add(store.onStateChange((s) => {
     // 顺序要紧：state_ 会触发虚拟列表重建（可能卸载行），
     // 后面几个 ref 的 notify 循环里绝不发生卸载，行订阅它们才安全。
-    state_.as(s);
+    if (state_.value.rows !== s.rows) state_.as(s);
     runtime.dragging_node_.as(s.draggingNode);
     runtime.drop_target_.as(s.dropTarget);
     assignSet(runtime.checked_, s.checkedKeys);
@@ -931,7 +962,7 @@ export function Root(
     if ((event as MouseEvent).button !== 0 || event.isPrimary === false) return;
     // 「排序」「重置」这类控件保留自己的按下行为。
     const target = event.target as Element | null;
-    if (target?.closest?.("button, a, input, textarea, select")) return;
+    if (target?.closest?.("button, a, input, textarea, select, [data-tree-check-id], [data-tree-caret]")) return;
     runtime.click_guard.reset();
     const el = target?.closest?.("[data-tree-row-id]") as HTMLElement | null;
     if (!el) return;
@@ -939,7 +970,7 @@ export function Root(
     // 不可拖的行走早退：不能等 beginDrag 里的 bail —— 那时 click_guard 已经 arm()，
     // 会吞掉随后那次 click，点这一行就选不中了。
     const node = store.getNode(id);
-    if (!node || node.draggable === false) return;
+    if (!node || node.disabled || node.draggable === false) return;
     session = {
       id,
       start_x: info?.x || 0,
@@ -963,8 +994,8 @@ export function Root(
       runtime.ghost_.assign({
         x: rect.left,
         y: rect.top,
-        offsetX: x - rect.left,
-        offsetY: y - rect.top,
+        offsetX: session.start_x - rect.left,
+        offsetY: session.start_y - rect.top,
         width: rect.width,
         height: rect.height,
       });
@@ -1009,7 +1040,7 @@ export function Root(
     clear_expand_timer();
     session = null;
     // 取消的指针（触摸滚动、组件重挂载）不算落点。
-    if (!current || !current.dragging || event.type === "pointercancel") {
+    if (!current || !current.dragging || !store.draggable || event.type === "pointercancel") {
       store.cancelDrag();
       return;
     }
@@ -1027,13 +1058,12 @@ export function Root(
     );
   }
 
-  const pointer_props: ViewProps = store.draggable
-    ? {
-        onPointerDown: on_pointer_down,
-        onPointerMove: on_pointer_move,
-        onPointerUp: on_pointer_up,
-      }
-    : {};
+  // 数据加载、查询切换后 draggable 可以改变，处理器在事件发生时读取当前值。
+  const pointer_props: ViewProps = {
+    onPointerDown: on_pointer_down,
+    onPointerMove: on_pointer_move,
+    onPointerUp: on_pointer_up,
+  };
 
   // 行命中与 on_pointer_down 同源。宿主原有的原生 onContextMenu 是**链式叠加**而不是被覆盖
   // —— 同一元素同一个事件只能挂一个监听器（Box 的 add_event）。
@@ -1050,7 +1080,7 @@ export function Root(
         }
       : undefined;
 
-  return View(
+  const root = View(
     {
       ...rest,
       class: classes.root,
@@ -1111,4 +1141,10 @@ export function Root(
       Fragment({}, children),
     ],
   );
+  const root_events = root.events ??= {};
+  const pointer_down = root_events.onPointerDown;
+  root_events.onPointerDown = (event) => {
+    if (store.draggable) pointer_down?.(event);
+  };
+  return root;
 }

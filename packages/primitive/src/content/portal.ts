@@ -24,6 +24,7 @@ import { isRef } from "@timeless/inner-reactive";
 import {
   TimelessElement,
   ViewChildren,
+  ViewAttributes,
   isElement,
   resolve_children,
 } from "@/content/type";
@@ -33,6 +34,7 @@ import { Logger } from "@/util/logger";
 
 /** Props for Portal component */
 type PortalProps = {
+  attributes?: ViewAttributes;
   onMounted?: (e: MountedEvent) => void;
   beforeUnmounted?: () => void;
   onUnmounted?: () => void;
@@ -40,6 +42,7 @@ type PortalProps = {
 
 /** Internal state for Portal */
 type PortalState = {
+  attributes: ViewAttributes;
   children: (TimelessElement | null)[];
 };
 
@@ -56,6 +59,7 @@ const logger = Logger({ prefix: "primitive", scope: "content/portal" });
 export function Portal(props: PortalProps, children?: ViewChildren) {
   let $elm: any = null;
   const state: PortalState = {
+    attributes: { n: "portal", ...props.attributes },
     children: [],
   };
 

@@ -219,13 +219,23 @@ describe("TreeCore", () => {
       expect([...tree.state.selectedKeys]).toEqual(["a-2"]);
     });
 
-    it("clickNode 先发 onNodeClick 再选中，目录顺带折叠", () => {
+    it.each([false, true])("clickNode 先发 onNodeClick 再选中，保持目录折叠状态 %s", (collapsed) => {
       const onNodeClick = vi.fn();
-      const tree = new TreeCore({ nodes: sample(), onNodeClick });
+      const onSelect = vi.fn();
+      const onExpand = vi.fn();
+      const tree = new TreeCore({ nodes: sample(), onNodeClick, onSelect, onExpand });
+      if (collapsed) tree.collapse("dir-a");
+      onExpand.mockClear();
+      const rows = tree.rows;
       tree.clickNode("dir-a");
       expect(onNodeClick).toHaveBeenCalledTimes(1);
+      expect(onNodeClick.mock.invocationCallOrder[0]).toBeLessThan(onSelect.mock.invocationCallOrder[0]);
       expect([...tree.state.selectedKeys]).toEqual(["dir-a"]);
-      expect(tree.collapsedKeys.has("dir-a")).toBe(true);
+      expect(tree.collapsedKeys.has("dir-a")).toBe(collapsed);
+      expect(tree.rows).toBe(rows);
+      expect(onExpand).not.toHaveBeenCalled();
+      tree.clickNode("file-c");
+      expect([...tree.state.selectedKeys]).toEqual(["file-c"]);
     });
   });
 

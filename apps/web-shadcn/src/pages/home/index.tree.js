@@ -40,11 +40,12 @@ function format_file_size(bytes) {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-function render_icon(node, is_dir) {
+function render_icon(node, is_dir, collapsed = true) {
   return [
     Icon({
-      name: is_dir ? "folder" : resource_file_icon(node.title || node.name),
+      name: is_dir ? (collapsed ? "folder" : "folder-open") : resource_file_icon(node.title || node.name),
       size: 15,
+      attributes: { n: "tree-resource-icon" },
     }),
   ];
 }

@@ -109,6 +109,26 @@ class UmdSmokeTestModel {
       typeof full_timeless.Window === "function",
       "full Timeless is missing Window",
     );
+    this.assert(
+      full_timeless.Tree === full_timeless.ui.TreePrimitive.Root,
+      "Tree did not reuse the shared TreePrimitive",
+    );
+    this.assert(
+      full_timeless.TreeModel === full_timeless.vm.TreeModel,
+      "TreeModel did not reuse the shared VM",
+    );
+    const tree = full_timeless.TreeModel({
+      nodes: [{ key: "folder", title: "Folder", children: [{ key: "leaf", title: "Leaf" }] }],
+      default_expanded: "all",
+      draggable: true,
+    });
+    tree.search("leaf");
+    this.assert(tree.rows.value.length === 2, "Tree search lost its ancestor");
+    this.assert(!tree.store.draggable, "Tree search did not disable reordering");
+    const tree_view = full_timeless.Tree({ store: tree.store });
+    this.assert(tree_view.state.attributes.n === "tree-view", "Tree could not create its view");
+    tree_view.onUnmounted();
+    tree.destroy();
 
     for (const browser_context of [context, full_context]) {
       const core = browser_context.Timeless;

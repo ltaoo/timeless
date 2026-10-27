@@ -51,6 +51,9 @@ import {
 
 export * from "./types";
 export * from "./utils";
+export * from "./model";
+export * from "./structure";
+export * from "./pages";
 
 enum Events {
   StateChange,
@@ -371,14 +374,13 @@ export class TreeCore extends BaseDomain<TheTypesOfEvents> {
     }
   }
 
-  /** 行被点击：先发 onNodeClick，再选中，目录再顺带折叠切换。 */
+  /** 行被点击：先发 onNodeClick，再选中；展开状态由箭头单独控制。 */
   clickNode(key: string): void {
     const node = this.getNode(key);
     if (!node) return;
     if (this.props.onNodeClick) this.props.onNodeClick(node);
     if (node.disabled) return;
     this.select(key);
-    if (isDirectory(node)) this.toggleExpand(key);
   }
 
   // -------------------------------------------------------------------------
