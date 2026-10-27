@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <quickjs.h>
 #include <string>
 #include <unordered_map>
@@ -41,6 +42,7 @@ struct Node {
     uint32_t start, end;
     std::unordered_map<std::string, std::string> style;
     std::string href;
+    bool operator==(const TextSpan &) const = default;
   };
   std::vector<TextSpan> text_spans;
   std::unordered_map<std::string, std::string> style, attributes;
@@ -94,6 +96,7 @@ public:
   void pump();
   bool update(float width, float height);
   void request_update() { dirty_ = true; }
+  std::optional<std::chrono::milliseconds> next_wake_delay() const;
   void state(int id, const std::string &name, bool value);
   bool event(int id, const std::string &name, const std::string &key = "", int modifiers = 0);
   bool pointer(int id, const std::string &name, float x, float y, int button = 0);

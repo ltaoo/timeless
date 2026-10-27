@@ -522,6 +522,8 @@ void Runtime::scroll_event(Node &node, float x, float y) {
                     JS_NewFloat64(context_, y));
   JS_SetPropertyStr(context_, payload.get(), "clientHeight", JS_NewFloat64(context_, node.client_height));
   JS_SetPropertyStr(context_, payload.get(), "clientWidth", JS_NewFloat64(context_, node.client_width));
+  JS_SetPropertyStr(context_, payload.get(), "scrollHeight", JS_NewFloat64(context_, node.content_height));
+  JS_SetPropertyStr(context_, payload.get(), "scrollWidth", JS_NewFloat64(context_, node.content_width));
   JSValueConst args[] = {type.get(), payload.get()};
   call(node.object.get(), "_dispatchNativeEvent", 2, args);
 }
@@ -569,6 +571,10 @@ static void styles(Node &node) {
     auto value = node.property(d.name);
     if (value.empty())
       continue;
+    if (value == "none" && std::string(d.name).starts_with("max-")) {
+      d.set(layout, YGUndefined);
+      continue;
+    }
     if (value == "auto" || value == "fit-content" || value == "max-content" || value == "min-content") {
       if (std::string(d.name) == "width")
         YGNodeStyleSetWidthAuto(layout);
@@ -1153,6 +1159,11 @@ static std::array<float, 4> transform(const std::string &value, const Node &node
 }
 
 void Runtime::animate() {
+  for (const auto &[id, node] : nodes_) {
+    node->animated = false;
+    node->animation_opacity = node->scale_x = node->scale_y = 1;
+    node->translate_x = node->translate_y = 0;
+  }
   for (auto it = animations_.begin(); it != animations_.end();) {
     auto node = find(it->first);
     if (!node || node->hidden() || node->property("-timeless-animation").empty()) it = animations_.erase(it);
@@ -1196,7 +1207,6 @@ void Runtime::animate() {
       events.emplace_back(id, "animationstart");
     }
     if (ended && !animation.ended) { animation.ended = true; events.emplace_back(id, "animationend"); }
-    if (!ended) dirty_ = true;
     node->animated = true;
     bool apply = elapsed < 0 ? animation.fill == "both" || animation.fill == "backwards" :
       !ended || animation.fill == "both" || animation.fill == "forwards";
@@ -1245,33 +1255,58 @@ void Runtime::animate() {
   for (const auto &[id, name] : events) event(id, name);
 }
 
+std::optional<std::chrono::milliseconds> Runtime::next_wake_delay() const {
+  if (dirty_) return std::chrono::milliseconds(0);
+  std::optional<std::chrono::milliseconds> delay;
+  for (const auto &[id, animation] : animations_)
+    if (!animation.ended) { delay = std::chrono::milliseconds(16); break; }
+  auto now = Clock::now();
+  for (const auto &[id, timer] : timers_) {
+    auto due = std::max(std::chrono::milliseconds(0),
+      std::chrono::ceil<std::chrono::milliseconds>(timer.due - now));
+    if (!delay || due < *delay) delay = due;
+  }
+  return delay;
+}
+
 bool Runtime::update(float width, float height) {
   deadline_ = Clock::now() + turn_budget;
   if (!JS_IsObject(root_object_))
     return false;
-  for (const auto &[id, animation] : animations_) if (!animation.ended) dirty_ = true;
-  if (!dirty_ && width == width_ && height == height_)
+  bool rebuild = dirty_ || !root_;
+  bool resized = width != width_ || height != height_;
+  bool animating = std::any_of(animations_.begin(), animations_.end(),
+    [](const auto &entry) { return !entry.second.ended; });
+  if (!rebuild && !resized && !animating)
     return false;
   width_ = width;
   height_ = height;
-  // Retain the previous snapshot if decoding a new tree fails.
-  auto previous = std::move(nodes_);
-  nodes_.clear();
-  try {
-    auto next = parse(root_object_, nullptr, 0);
-    YGNodeCalculateLayout(next->layout, width, height, YGDirectionLTR);
-    grid_widths(*next);
-    YGNodeCalculateLayout(next->layout, width, height, YGDirectionLTR);
-    for (int pass = 0; pass < 4 && scroll_metrics(*next); ++pass)
-      YGNodeCalculateLayout(next->layout, width, height, YGDirectionLTR);
-    scroll_metrics(*next);
-    frames(*next, 0, 0);
-    floating_frames(*next);
-    root_ = std::move(next);
-  } catch (...) {
-    nodes_ = std::move(previous);
-    throw;
+  auto layout = [&](Node &node) {
+    YGNodeCalculateLayout(node.layout, width, height, YGDirectionLTR);
+    grid_widths(node);
+    YGNodeCalculateLayout(node.layout, width, height, YGDirectionLTR);
+    for (int pass = 0; pass < 4 && scroll_metrics(node); ++pass)
+      YGNodeCalculateLayout(node.layout, width, height, YGDirectionLTR);
+    scroll_metrics(node);
+    frames(node, 0, 0);
+    floating_frames(node);
+  };
+  if (rebuild) {
+    // Keep the last valid scene if decoding or laying out the next snapshot fails.
+    auto previous = std::move(nodes_);
+    nodes_.clear();
+    try {
+      auto next = parse(root_object_, nullptr, 0);
+      layout(*next);
+      root_ = std::move(next);
+    } catch (...) {
+      nodes_ = std::move(previous);
+      throw;
+    }
+  } else if (resized) {
+    layout(*root_);
   }
+  // Opacity/transform animation frames reuse the scene and Yoga's layout.
   dirty_ = false;
   animate();
   std::vector<int> scrolled;

@@ -150,6 +150,15 @@ class Window {
   ComPtr<IAccPropServices> accessibility_;
   std::unordered_map<int, std::unique_ptr<Control>> controls_;
   std::unordered_set<int> hovered_;
+  struct TextLayout {
+    std::string text;
+    std::unordered_map<std::string, std::string> style;
+    std::vector<Node::TextSpan> spans;
+    float width = 0;
+    bool label = false;
+    ComPtr<IDWriteTextLayout> layout;
+  };
+  std::unordered_map<int, TextLayout> text_layouts_;
   std::string bundle_;
   std::filesystem::file_time_type modified_;
   std::filesystem::file_time_type observed_;
@@ -171,6 +180,17 @@ class Window {
     ComPtr<ID2D1Bitmap> bitmap;
   };
   std::unordered_map<std::string, Image> images_;
+
+  void schedule_wake() {
+    KillTimer(window_, 1);
+    auto delay = runtime_.next_wake_delay();
+    if (dev_ && (!delay || delay->count() > 300)) delay = std::chrono::milliseconds(300);
+    for (const auto &[source, image] : images_)
+      if (!image.done && (!delay || delay->count() > 16)) delay = std::chrono::milliseconds(16);
+    if (delay && !SetTimer(window_, 1, static_cast<UINT>(std::clamp<int64_t>(
+        delay->count(), USER_TIMER_MINIMUM, USER_TIMER_MAXIMUM)), nullptr))
+      throw std::runtime_error("Cannot schedule native frame");
+  }
 
   void set_focus(HWND target) {
     if (changing_focus_ || !target || !IsWindow(target) || GetFocus() == target) return;
@@ -266,6 +286,7 @@ class Window {
       auto base = timeless::file_path(bundle_).parent_path();
       image.task = std::async(std::launch::async, [source = node.src, base] { return read_image(source, base); });
       images_.emplace(node.src, std::move(image));
+      schedule_wake();
       return;
     }
     auto &image = found->second;
@@ -305,7 +326,12 @@ class Window {
 
   ComPtr<IDWriteTextLayout> text_layout(const Node &node, float width,
                                         const std::string *label = nullptr) {
-    auto text = wide(label ? *label : node.text);
+    const auto &value = label ? *label : node.text;
+    auto &cached = text_layouts_[node.id];
+    if (cached.layout && cached.text == value && cached.width == width &&
+        cached.label == (label != nullptr) && cached.style == node.style && cached.spans == node.text_spans)
+      return cached.layout;
+    auto text = wide(value);
     ComPtr<IDWriteTextFormat> format;
     check(text_factory_->CreateTextFormat(
         font_family(node).c_str(), nullptr, static_cast<DWRITE_FONT_WEIGHT>(weight(node)),
@@ -347,6 +373,7 @@ class Window {
       check(layout->SetUnderline(decoration.find("underline") != std::string::npos, range));
       check(layout->SetStrikethrough(decoration.find("line-through") != std::string::npos, range));
     }
+    cached = TextLayout{value, node.style, node.text_spans, width, label != nullptr, layout};
     return layout;
   }
 
@@ -547,6 +574,9 @@ class Window {
       brush_->SetColor(color(node.property("color"), D2D1::ColorF(0x202938)));
       target_->DrawTextLayout(D2D1::Point2F(node.x, node.y), layout.Get(),
                               brush_.Get());
+      // Layouts survive paint calls; brushes belong to the current render target.
+      if (!node.text_spans.empty())
+        check(layout->SetDrawingEffect(nullptr, DWRITE_TEXT_RANGE{0, static_cast<UINT32>(text_length)}));
     }
     if (node.toggle()) {
       brush_->SetColor(color(node.property("color"), D2D1::ColorF(0x304ffe)));
@@ -624,6 +654,7 @@ class Window {
     if (result == D2DERR_RECREATE_TARGET) {
       for (auto &[source, image] : images_) image.bitmap.Reset();
       icons_.clear();
+      text_layouts_.clear();
       brush_.Reset();
       target_.Reset();
       dc_target_.Reset();
@@ -1344,7 +1375,6 @@ class Window {
   LRESULT message(UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
     case WM_CREATE:
-      SetTimer(window_, 1, 16, nullptr);
       return 0;
     case WM_ERASEBKGND:
       return 1;
@@ -1404,7 +1434,9 @@ class Window {
       refresh();
       return 0;
     case WM_TIMER: {
-      if (dev_ && GetTickCount64() - last_poll_ > 300) {
+      if (wparam != 1) break;
+      KillTimer(window_, 1);
+      if (dev_ && GetTickCount64() - last_poll_ >= 300) {
         last_poll_ = GetTickCount64();
         std::error_code error;
         auto changed = std::filesystem::last_write_time(
@@ -1618,12 +1650,17 @@ public:
     scale_ = scale;
     runtime_.scrollbar_size =
         GetSystemMetricsForDpi(SM_CXVSCROLL, GetDpiForWindow(window_)) / scale_;
-    if (rectangle.right <= 0 || rectangle.bottom <= 0)
+    if (rectangle.right <= 0 || rectangle.bottom <= 0 ||
+        !runtime_.update(rectangle.right / scale_, rectangle.bottom / scale_)) {
+      schedule_wake();
       return;
-    if (!runtime_.update(rectangle.right / scale_, rectangle.bottom / scale_))
-      return;
+    }
     syncing_ = true;
     try {
+      for (auto it = text_layouts_.begin(); it != text_layouts_.end();) {
+        if (!runtime_.find(it->first)) it = text_layouts_.erase(it);
+        else ++it;
+      }
       std::unordered_set<int> live;
       std::unordered_map<HWND, HWND> previous;
       collect(*runtime_.root(), live, previous, window_);
@@ -1691,6 +1728,7 @@ public:
       syncing_ = false;
       throw;
     }
+    schedule_wake();
   }
   int run() {
     ShowWindow(window_, SW_SHOW);
@@ -1727,6 +1765,19 @@ public:
         throw std::runtime_error(std::string("Missing control: ") + name);
       return controls_.at(node->id)->window;
     };
+    auto text_node = runtime_.find("counter")->children.front().get();
+    auto layout = text_layout(*text_node, text_node->width);
+    require(text_layout(*text_node, text_node->width).Get() == layout.Get(), "Repeated text layouts must be cached");
+    require(text_layout(*text_node, text_node->width + 1).Get() != layout.Get(), "Text cache must respect wrap width");
+    layout = text_layout(*text_node, text_node->width);
+    auto original = text_node->text;
+    text_node->text += " changed";
+    require(text_layout(*text_node, text_node->width).Get() != layout.Get(), "Text cache must respect changed content");
+    text_node->text = original;
+    layout = text_layout(*text_node, text_node->width);
+    text_node->text_spans.push_back({0, 1, {{"font-weight", "700"}}, ""});
+    require(text_layout(*text_node, text_node->width).Get() != layout.Get(), "Text cache must respect rich text spans");
+    text_node->text_spans.clear();
     auto action = control("action");
     require((GetWindowLongPtrW(action, GWL_STYLE) & BS_TYPEMASK) ==
                 BS_OWNERDRAW,
