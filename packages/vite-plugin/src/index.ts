@@ -101,7 +101,7 @@ function transformNativeComponent(code: string): string | null {
         if (closeParenPos !== -1) {
           hasRefCalls = true;
           const key = `"${funcName}:${varName}"`;
-          insertions.push({ pos: closeParenPos, text: `, ${key}` });
+          insertions.push({ pos: closeParenPos, text: refKeyArgument(code, closeParenPos, key) });
         }
       }
     }
@@ -330,7 +330,7 @@ function transformComponent(code: string): string | null {
     const key = `"${rc.funcName}:${rc.varName}"`;
     insertions.push({
       pos: rc.closeParenPos,
-      text: `, ${key}`,
+      text: refKeyArgument(code, rc.closeParenPos, key),
     });
   }
 
@@ -437,6 +437,10 @@ ${storeLines ? storeLines + "\n" : ""}  import.meta.hot.accept((new_mod) => {
 }
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
+
+function refKeyArgument(code: string, closeParenPos: number, key: string): string {
+  return `${/,\s*$/.test(code.slice(0, closeParenPos)) ? "" : ","} ${key}`;
+}
 
 function braceDepthAt(code: string, pos: number): number {
   let depth = 0;
