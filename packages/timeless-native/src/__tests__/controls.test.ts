@@ -16,6 +16,7 @@ import {
 } from "@timeless/timeless";
 import { describe, expect, it, vi } from "vitest";
 import { buildAndRender } from "../renderer";
+import { FileInput } from "../../../shadcn/src/modules/file-picker";
 
 function options(node: any): any[] {
   return node.type === "select-option"
@@ -56,6 +57,63 @@ describe("native form and scroll protocols", () => {
     store.clear();
     expect(dom.files).toEqual([]);
     picker.onUnmounted();
+  });
+
+  it("shares file selection with a drop zone and supports keyboard activation without DOM APIs", () => {
+    const store = new vm.FilePickerCore({ accept: ".txt", multiple: true });
+    const view = View({}, [
+      ui.FilePickerPrimitive.Input({ store }),
+      ui.FilePickerPrimitive.DropZone({ store, attributes: { n: "upload-zone" } }),
+    ]);
+    const { dom } = buildAndRender(view);
+    view.onMounted({ target: view.$elm });
+    const [input, zone] = dom.children;
+    const pick = vi.fn();
+    input._pickFiles = pick;
+    zone._dispatchNativeEvent("click", {});
+    expect(pick).toHaveBeenCalledOnce();
+    expect(zone._dispatchNativeEvent("keydown", { key: "Enter" })).toBe(true);
+    expect(pick).toHaveBeenCalledTimes(2);
+    expect(zone._dispatchNativeEvent("keydown", { key: " " })).toBe(true);
+    expect(pick).toHaveBeenCalledTimes(3);
+    const file = { name: "example.txt", type: "text/plain", kind: "file", size: 0 };
+    zone._dispatchNativeEvent("dragover", { dataTransfer: { items: [file] } });
+    expect(store.dragging).toBe(true);
+    zone._dispatchNativeEvent("dragleave", {});
+    expect(store.dragging).toBe(false);
+    zone._dispatchNativeEvent("drop", { dataTransfer: { files: [file] } });
+    expect(store.value).toEqual([file]);
+    store.setLoading(true);
+    expect(zone.attrs["aria-disabled"]).toBe("true");
+    zone._dispatchNativeEvent("dragover", { dataTransfer: { items: [file] } });
+    expect(store.dragging).toBe(false);
+    zone._dispatchNativeEvent("drop", { dataTransfer: { files: [{ ...file, name: "blocked.txt" }] } });
+    expect(store.value).toEqual([file]);
+    zone._dispatchNativeEvent("click", {});
+    expect(pick).toHaveBeenCalledTimes(3);
+    view.onUnmounted();
+  });
+
+  it("accepts drops on the FileInput container and opens exactly one picker per activation", () => {
+    const store = new vm.FilePickerCore({ accept: ".txt", multiple: true });
+    const view = FileInput({ store, attributes: { n: "attachment" } });
+    const { dom } = buildAndRender(view);
+    view.onMounted({ target: view.$elm });
+    const input = dom.children[0];
+    const pick = vi.fn();
+    input._pickFiles = pick;
+    expect(input._dispatchNativeEvent("click", {})).toBe(false);
+    expect(pick).toHaveBeenCalledOnce();
+    expect(dom.attrs).toMatchObject({ n: "attachment-dropzone", role: "group", tabindex: "-1" });
+    expect(dom.listeners.click).toBeUndefined();
+    expect(dom.listeners.keydown).toBeUndefined();
+    const file = { name: "dropped.txt", kind: "file", type: "text/plain", size: 7 };
+    dom._dispatchNativeEvent("dragover", { dataTransfer: { items: [file] } });
+    expect(store.dragging).toBe(true);
+    dom._dispatchNativeEvent("drop", { dataTransfer: { files: [file] } });
+    expect(store.value).toEqual([file]);
+    expect(store.dragging).toBe(false);
+    view.onUnmounted();
   });
 
   it("bubbles keyboard events with the original target and honors cancellation", () => {

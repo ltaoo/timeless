@@ -132,6 +132,46 @@ final class SharedFormTests: XCTestCase {
         XCTAssertTrue(panel.allowsMultipleSelection)
         XCTAssertFalse(panel.canChooseDirectories)
         XCTAssertEqual(panel.allowedContentTypes.count, 2)
+        XCTAssertTrue(clear.accessibilityPerformPress()); settle()
+        XCTAssertEqual(try text("form-file-info"), "")
+        picker.scrollToVisible(picker.bounds); settle()
+        let point = picker.convert(NSPoint(x: picker.bounds.midX, y: picker.bounds.midY), to: view.superview)
+        var dropTarget = view.hitTest(point)
+        while let target = dropTarget, !target.registeredDraggedTypes.contains(.fileURL) { dropTarget = target.superview }
+        let pickerDropZone = try XCTUnwrap(dropTarget as? FlippedView, "Dragging over the actual FilePicker must reach a registered drop target")
+        XCTAssertEqual(pickerDropZone.identifier?.rawValue, "form-files-dropzone")
+        let pickerBackground = pickerDropZone.jsNode?.forProperty("style")?.forProperty("background-color")?.toString()
+        let pickerDrag = FileDropSession(urls: [file])
+        XCTAssertEqual(pickerDropZone.draggingEntered(pickerDrag), .copy); settle()
+        XCTAssertNotEqual(pickerDropZone.jsNode?.forProperty("style")?.forProperty("background-color")?.toString(), pickerBackground)
+        XCTAssertEqual(try text("form-upload-title"), "松手选择文件")
+        XCTAssertTrue(pickerDropZone.performDragOperation(pickerDrag)); settle()
+        XCTAssertEqual(try text("form-file-value"), file.lastPathComponent)
+        XCTAssertTrue(try text("form-file-info").contains("7 B"))
+        XCTAssertTrue(picker.accessibilityPerformPress()); settle()
+        try XCTUnwrap(window.attachedSheet as? NSOpenPanel).cancel(nil); settle()
+        XCTAssertNil(window.attachedSheet, "Clicking FilePicker opens one file window")
+        let zone = try XCTUnwrap(element("form-upload-zone") as? FlippedView)
+        XCTAssertTrue(zone.registeredDraggedTypes.contains(.fileURL))
+        let background = zone.jsNode?.forProperty("style")?.forProperty("background-color")?.toString()
+        let drag = FileDropSession(urls: [file])
+        XCTAssertEqual(zone.draggingEntered(drag), .copy); settle()
+        XCTAssertNotEqual(zone.jsNode?.forProperty("style")?.forProperty("background-color")?.toString(), background)
+        XCTAssertEqual(try text("form-upload-title"), "松手选择文件")
+        zone.draggingExited(drag); settle()
+        XCTAssertEqual(zone.jsNode?.forProperty("style")?.forProperty("background-color")?.toString(), background)
+        XCTAssertEqual(zone.draggingEntered(drag), .copy)
+        XCTAssertTrue(zone.prepareForDragOperation(drag))
+        XCTAssertTrue(zone.performDragOperation(drag)); settle()
+        XCTAssertEqual(try text("form-file-value"), file.lastPathComponent)
+        XCTAssertTrue(try text("form-file-info").contains("7 B"))
+        XCTAssertTrue(try text("form-file-info").contains("text/plain"))
+        XCTAssertEqual(zone.jsNode?.forProperty("style")?.forProperty("background-color")?.toString(), background)
+        XCTAssertTrue(zone.accessibilityPerformPress()); settle()
+        try XCTUnwrap(window.attachedSheet as? NSOpenPanel).cancel(nil); settle()
+        let directoryDrag = FileDropSession(urls: [file.deletingLastPathComponent()])
+        XCTAssertEqual(zone.draggingEntered(directoryDrag), [])
+        XCTAssertFalse(zone.performDragOperation(directoryDrag))
         try press("form-agreed-box")
         try press("form-submit")
         XCTAssertTrue(try text("form-result").hasPrefix("已提交：Timeless · designer"))
@@ -143,6 +183,30 @@ final class SharedFormTests: XCTestCase {
         try press("form-reset")
         XCTAssertEqual((try element("form-name") as? NSTextField)?.stringValue, "")
         XCTAssertEqual(try text("form-file-value"), "尚未选择文件")
+        XCTAssertEqual(try text("form-file-info"), "")
         XCTAssertTrue(bridge.runtimeErrors.isEmpty, bridge.runtimeErrors.joined(separator: "\n"))
     }
+}
+
+private final class FileDropSession: NSObject, NSDraggingInfo {
+    let draggingPasteboard = NSPasteboard.withUniqueName()
+    var draggingDestinationWindow: NSWindow? { nil }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    var draggingFormation: NSDraggingFormation = .none
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 0
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    init(urls: [URL]) {
+        super.init()
+        draggingPasteboard.writeObjects(urls as [NSURL])
+    }
+    deinit { draggingPasteboard.releaseGlobally() }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    func resetSpringLoading() {}
+    func enumerateDraggingItems(options enumOpts: NSDraggingItemEnumerationOptions, for view: NSView?, classes classArray: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
 }

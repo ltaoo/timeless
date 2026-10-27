@@ -52,7 +52,7 @@ export function Trigger(
       onClick(event) {
         rest.onClick?.(event);
         if (event.defaultPrevented) return;
-        if (store.$presence.state.visible) store.$presence.hide();
+        if (store.$presence.state.visible && !store.$presence.state.exit) store.$presence.hide();
         else store.$presence.show();
       },
       onKeyDown(event) {
@@ -122,21 +122,24 @@ export function Content(
 ) {
   const { store, animation, ...rest } = props;
   const state = refobj(store.$presence.state);
-  const stop = store.$presence.onStateChange((value) => state.as(value));
-  return Show({
-    when: computed(state, (value) => value.visible && !value.exit),
-    onUnmounted: stop,
-    ok: () =>
-      Popover(
-        {
-          ...rest,
-          open: true,
-          anchor: () => store.$popper.reference?.$el,
-          onClose: () => store.$presence.hide(),
-        },
-        typeof children === "function" ? children() : children,
-      ),
-  });
+  // Keep the calendar and its subscriptions instead of rebuilding them on every click.
+  return Popover(
+    {
+      ...rest,
+      open: computed(state, (value) => value.visible && !value.exit),
+      anchor: () => store.$popper.reference?.$el,
+      onClose: () => store.$presence.hide(),
+      onMounted(event) {
+        const stop = store.$presence.onStateChange((value) => state.as(value));
+        const cleanup = rest.onMounted?.(event);
+        return () => {
+          stop();
+          cleanup?.();
+        };
+      },
+    },
+    typeof children === "function" ? children() : children,
+  );
 }
 
 // 双日历容器

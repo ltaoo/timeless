@@ -231,8 +231,21 @@ export function FileInput(
   const hasValue = computed(state_, (d) => d.value && d.value.length > 0);
   const isLoading = computed(state_, (d) => d.loading || false);
 
-  return ui.FilePickerPrimitive.Root(
-    { store, class: classNames(["t-file-input relative", props.class]) },
+  return ui.FilePickerPrimitive.DropZone(
+    {
+      store,
+      selectOnClick: false,
+      class: classNames([
+        "t-file-input relative rounded-lg",
+        props.class,
+        computed(state_, (state) => state.dragging ? "ring-2 ring-ring bg-accent" : ""),
+      ]),
+      attributes: {
+        n: `${rest.attributes?.n ?? "file-input"}-dropzone`,
+        role: "group",
+        tabindex: -1,
+      },
+    },
     [
       ui.FilePickerPrimitive.Input({
         ...rest,

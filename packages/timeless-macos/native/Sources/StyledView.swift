@@ -35,6 +35,12 @@ class FlippedView: NSView {
     func bind(_ node: JSValue?, button: Bool = false) {
         jsNode = node
         self.button = button
+        if node?.forProperty("filePicker")?.isObject != true,
+           node?.forProperty("listeners")?.forProperty("drop")?.isObject == true {
+            registerForDraggedTypes([.fileURL])
+        } else {
+            unregisterDraggedTypes()
+        }
         if let name = node?.forProperty("attrs")?.forProperty("n"), !name.isUndefined {
             identifier = NSUserInterfaceItemIdentifier(name.toString())
         }
@@ -127,6 +133,39 @@ class FlippedView: NSView {
             setState("hover", false)
             emit("mouseleave")
         }
+    }
+
+    private func draggedFiles(_ sender: NSDraggingInfo) -> [[String: Any]] {
+        guard !disabled, !isHiddenOrHasHiddenAncestor,
+              jsNode?.forProperty("attrs")?.forProperty("aria-disabled")?.toString() != "true",
+              sender.draggingSourceOperationMask.contains(.copy),
+              let urls = sender.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] else { return [] }
+        return NativeFilePickerDialog.describe(urls)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        draggingUpdated(sender)
+    }
+
+    override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+        let files = draggedFiles(sender)
+        guard !files.isEmpty else { emit("dragleave"); return [] }
+        emit("dragover", ["dataTransfer": ["items": files]])
+        return .copy
+    }
+
+    override func draggingExited(_ sender: NSDraggingInfo?) {
+        emit("dragleave")
+    }
+
+    override func prepareForDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        !draggedFiles(sender).isEmpty
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        let files = draggedFiles(sender)
+        guard !files.isEmpty else { emit("dragleave"); return false }
+        return emit("drop", ["dataTransfer": ["files": files]])
     }
 
     private func emitPointer(_ name: String, event: NSEvent) {

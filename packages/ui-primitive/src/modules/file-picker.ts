@@ -128,73 +128,64 @@ export function Loading(
 }
 
 export function DropZone(
-  props: ViewProps & { store: FilePickerCore },
+  props: ViewProps & { store: FilePickerCore; selectOnClick?: boolean },
   children?: ViewChildren,
 ) {
-  const { store, ...rest } = props;
+  const { store, selectOnClick = true, ...rest } = props;
 
-  const dragging_ = ref(store.dragging || false);
-  const invalid_ = ref(store.invalid || false);
-
+  const state_ = refobj(store.state);
   const listener$ = ListenerManager();
+  function handleDragOver(event: DragEvent) {
+    if (store.disabled || store.loading) return;
+    const files = Array.from(event.dataTransfer?.items ?? []);
+    if (!files.some((file) => file.kind === "file")) return;
+    event.preventDefault();
+    store.handleDragOver({ files: files as any });
+  }
 
   return View(
     {
       ...rest,
-      style: styleNames([
-        rest.style,
-        computed(dragging_, (t) => ({
-          "pointer-events": t ? "auto" : "",
-        })),
-      ]),
+      attributes: {
+        role: "button",
+        tabindex: 0,
+        "aria-disabled": computed(state_, (state) => String(state.disabled || state.loading)),
+        ...rest.attributes,
+      },
+      onDragEnter: handleDragOver,
+      onDragOver: handleDragOver,
+      onDragLeave(event) {
+        event.preventDefault();
+        const related = event.relatedTarget as Node | null;
+        if (related && (event.currentTarget as HTMLElement)?.contains?.(related)) return;
+        store.handleDragLeave();
+      },
+      onDrop(event) {
+        event.preventDefault();
+        if (store.disabled || store.loading) return;
+        store.handleDrop({ files: Array.from(event.dataTransfer?.files ?? []) as any });
+      },
+      onClick: selectOnClick ? (event) => {
+        rest.onClick?.(event);
+        if (event.defaultPrevented || store.disabled || store.loading) return;
+        store.handleClick({ x: event.clientX, y: event.clientY });
+      } : rest.onClick,
+      onKeyDown: selectOnClick ? (event) => {
+        rest.onKeyDown?.(event);
+        if (event.defaultPrevented || store.disabled || store.loading) return;
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          store.handleClick({ x: 0, y: 0 });
+        }
+      } : rest.onKeyDown,
       onMounted(event) {
-        const $elm = event.target.get$elm();
-
         listener$.add(
-          store.onStateChange(() => {
-            dragging_.as(store.dragging || false);
-            invalid_.as(store.invalid || false);
-          }),
+          store.onStateChange((state) => state_.as(state)),
         );
-
-        function handleDragOver(e: DragEvent) {
-          e.preventDefault();
-          const files = (e.dataTransfer ? e.dataTransfer.items : []) as any[];
-          store.handleDragOver({ files });
-        }
-        function handleDragLeave(e: DragEvent) {
-          e.preventDefault();
-          const related = e.relatedTarget as Node | null;
-          if (related && $elm.contains(related)) {
-            return;
-          }
-          store.handleDragLeave();
-        }
-        function handleDrop(e: DragEvent) {
-          e.preventDefault();
-          const files = (e.dataTransfer ? e.dataTransfer?.files : []) as any[];
-          store.handleDrop({ files });
-        }
-        function handleClick() {
-          const input = $elm.parentElement?.querySelector('input[type="file"]');
-          if (input) {
-            input.click();
-          }
-        }
-        $elm.addEventListener("dragover", handleDragOver);
-        $elm.addEventListener("dragleave", handleDragLeave);
-        $elm.addEventListener("drop", handleDrop);
-        $elm.addEventListener("click", handleClick);
         if (rest.onMounted) {
           listener$.add(rest.onMounted(event));
         }
-        return () => {
-          listener$.clean();
-          $elm.removeEventListener("dragover", handleDragOver);
-          $elm.removeEventListener("dragleave", handleDragLeave);
-          $elm.removeEventListener("drop", handleDrop);
-          $elm.removeEventListener("click", handleClick);
-        };
+        return listener$.clean;
       },
     },
     children,

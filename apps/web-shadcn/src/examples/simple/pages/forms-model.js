@@ -1,4 +1,4 @@
-import { ref, vm } from "@timeless/timeless";
+import { computed, ref, refobj, vm } from "@timeless/timeless";
 
 export function FormPageModel() {
   const name = new vm.InputCore({
@@ -30,6 +30,28 @@ export function FormPageModel() {
     ],
   });
   const dates = vm.DateRangePickerCore({ today: new Date() });
+  const region = new vm.CascaderCore({
+    placeholder: "请选择省 / 市 / 区",
+    allowClear: true,
+    options: [
+      { value: "zhejiang", label: "浙江省", children: [
+        { value: "hangzhou", label: "杭州市", children: [
+          { value: "xihu", label: "西湖区" },
+          { value: "yuhang", label: "余杭区" },
+        ] },
+        { value: "ningbo", label: "宁波市", children: [
+          { value: "haishu", label: "海曙区" },
+        ] },
+      ] },
+      { value: "jiangsu", label: "江苏省", children: [
+        { value: "nanjing", label: "南京市", children: [
+          { value: "xuanwu", label: "玄武区" },
+        ] },
+      ] },
+      { value: "unavailable", label: "暂未开放", disabled: true },
+    ],
+  });
+  const regionText = ref("尚未选择地区");
   const files = new vm.FilePickerCore({
     accept: ".txt,.md,.pdf",
     multiple: true,
@@ -41,7 +63,15 @@ export function FormPageModel() {
   );
   const dateText = ref("尚未选择日期范围");
   const fileNames = ref("尚未选择文件");
+  const fileState = refobj(files.state);
+  const fileInfo = computed(fileState, (state) =>
+    (state.value ?? []).map((file) =>
+      `${file.name} · ${file.type || "未知类型"} · ${file.size === undefined ? "大小未知" : `${file.size} B`}`,
+    ).join("\n"),
+  );
   const subscriptions = [
+    region.onChange(() => regionText.as(region.displayText || "尚未选择地区")),
+    files.onStateChange((state) => fileState.as(state)),
     dates.onChange(() =>
       dateText.as(dates.state.dateText || "尚未选择日期范围"),
     ),
@@ -59,12 +89,16 @@ export function FormPageModel() {
     quantity,
     role,
     dates,
+    region,
+    regionText,
     files,
     agreed,
     notifications,
     result,
     dateText,
     fileNames,
+    fileState,
+    fileInfo,
     preventSubmit(event) { event.preventDefault(); },
     submit: new vm.ButtonCore({
       onClick() {
@@ -89,7 +123,7 @@ export function FormPageModel() {
           return;
         }
         result.as(
-          `已提交：${name.value.trim()} · ${role.value} · ${dates.state.dateText} · ${files.value?.length ?? 0} 个文件`,
+          `已提交：${name.value.trim()} · ${role.value} · ${dates.state.dateText} · ${region.displayText || "未选择地区"} · ${files.value?.length ?? 0} 个文件`,
         );
       },
     }),
@@ -102,7 +136,10 @@ export function FormPageModel() {
         quantity.setValue(1);
         role.clear();
         dates.clear();
+        region.hide();
+        region.clear();
         files.clear();
+        files.handleDragLeave();
         agreed.setValue(false);
         notifications.setValue(true);
         dateText.as("尚未选择日期范围");
@@ -110,8 +147,10 @@ export function FormPageModel() {
       },
     }),
     dismiss() {
+      files.handleDragLeave();
       role.hide();
       dates.$presence.hide();
+      region.hide();
     },
     destroy() {
       subscriptions.forEach((stop) => stop());

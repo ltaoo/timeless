@@ -1,13 +1,12 @@
 import { refobj, computed } from "../core";
 import { Logger } from "../core";
 import {
-  classNames,
+  Button,
+  Popover,
   View,
   ViewProps,
-  Portal as NativePortal,
   ViewChildren,
   Input as NativeInput,
-  Fragment,
   Show,
   ListenerManager,
 } from "../core";
@@ -36,78 +35,48 @@ export function Trigger(
 ) {
   const { store, ...rest } = props;
 
-  const state_ = refobj(store.state);
-  const listener$ = ListenerManager();
-
-  const _input$ = NativeInput({
-    id: props.id || props.store.id,
-    attributes: rest.attributes,
-    style: {
-      position: "absolute",
-      width: "1px",
-      height: "1px",
-      padding: 0,
-      margin: "-1px",
-      overflow: "hidden",
-      clip: "rect(0, 0, 0, 0)",
-      "white-space": "nowrap",
-      "border-width": 0,
-    },
-    onFocus() {
-      if (props.store.presence.state.visible) {
-        return;
-      }
-      props.store.show();
-    },
-  });
-
-  return View(
+  const state = refobj(store.state);
+  const listener = ListenerManager([state]);
+  return Button(
     {
       ...rest,
+      disabled: computed(state, (value) => value.disabled),
+      attributes: {
+        ...rest.attributes,
+        role: "combobox",
+        "aria-haspopup": "dialog",
+        "aria-expanded": computed(state, (value) => value.open),
+      },
+      onClick(event) {
+        rest.onClick?.(event);
+        if (event.defaultPrevented) return;
+        if (store.open) store.hide();
+        else store.show();
+      },
+      onKeyDown(event) {
+        rest.onKeyDown?.(event);
+        if (event.defaultPrevented) return;
+        if (event.key === "ArrowDown") {
+          event.preventDefault();
+          store.show();
+        }
+        if (event.key === "Escape") store.hide();
+      },
       onMounted(event) {
-        const $elm = event.target;
-
-        listener$.add(
-          store.onStateChange((v) => {
-            state_.as(v);
-          }),
-        );
-
+        const element = event.target;
         store.popper.setReference(
           {
-            $el: $elm,
-            getRect() {
-              return $elm.getBoundingClientRect();
-            },
+            $el: element.get$elm(),
+            getRect: () => element.getBoundingClientRect(),
           },
           { force: true },
         );
-        function handlePointerDown(e: PointerEvent) {
-          e.preventDefault();
-          e.stopPropagation();
-          // logger.log("handlePointerDown", e.target?.tagName);
-          // @ts-ignore
-          if (e.target.tagName === "INPUT") {
-            return;
-          }
-          if (store.disabled) {
-            return;
-          }
-          if (store.open) {
-            props.store.hide();
-            return;
-          }
-          props.store.show();
-        }
-        // @ts-ignore
-        listener$.add($elm.addEventListener("pointerdown", handlePointerDown));
-        if (rest.onMounted) {
-          listener$.add(rest.onMounted(event));
-        }
-        // return listener$.destroy;
+        listener.add(store.onStateChange((value) => state.as(value)));
+        listener.add(rest.onMounted?.(event));
+        return listener.destroy;
       },
     },
-    [_input$, Fragment({}, children)],
+    children,
   );
 }
 
@@ -132,7 +101,7 @@ export function Value(
         if (rest.onMounted) {
           listener$.add(rest.onMounted(event));
         }
-        // return listener$.clean;
+        return listener$.destroy;
       },
     },
     [
@@ -187,9 +156,8 @@ export function Content(
 ) {
   const { store, animation, onMounted, ...rest } = props;
 
-  let _was_exiting = false;
-  const presence_ = refobj(store.presence.state);
-  const listener$ = ListenerManager([presence_]);
+  const state = refobj(store.state);
+  const listener = ListenerManager([state]);
 
   const handleKeyDown = (e: KeyboardEvent) => {
     switch (e.key) {
@@ -221,79 +189,26 @@ export function Content(
   };
 
   return Show({
-    when: computed(presence_, (t) => {
-      return t.mounted;
-    }),
+    when: computed(state, (value) => value.open),
     onMounted(event) {
-      listener$.add(
-        store.presence.onStateChange((v) => {
-          presence_.as(v);
-        }),
-      );
-      if (onMounted) {
-        listener$.add(onMounted(event));
-      }
-      // return listener$.destroy;
+      listener.add(store.onStateChange((value) => state.as(value)));
+      listener.add(onMounted?.(event));
+      return listener.destroy;
     },
-    ok() {
-      const resolvedChildren =
-        typeof children === "function" ? children() : children;
-      return [
-        NativePortal({}, [
-          PopperPrimitive.Content(
-            {
-              store: store.popper,
-              onDismiss() {
-                store.hide();
-              },
-            },
-            [
-              View(
-                {
-                  ...rest,
-                  attributes: {
-                    ...(rest.attributes || {}),
-                    "tab-index": 0,
-                  },
-                  class: classNames([
-                    rest.class,
-                    computed(presence_, (t) => {
-                      if (t.exit) {
-                        _was_exiting = true;
-                      }
-                      if (!t.mounted && _was_exiting) {
-                        _was_exiting = false;
-                        return animation?.out || "";
-                      }
-                      if (t.mounted) {
-                        _was_exiting = false;
-                      }
-                      return [
-                        t.enter && animation?.in ? animation.in : "",
-                        t.exit && animation?.out ? animation.out : "",
-                      ]
-                        .filter(Boolean)
-                        .join(" ");
-                    }),
-                  ]),
-                  onKeyDown: handleKeyDown,
-                  onAnimationEnd(e: AnimationEvent) {
-                    if (e.target === e.currentTarget) {
-                      store.presence.handleAnimationEnd();
-                    }
-                    if (rest.onAnimationEnd) {
-                      // @ts-ignore
-                      rest.onAnimationEnd(e);
-                    }
-                  },
-                },
-                resolvedChildren,
-              ),
-            ],
-          ),
-        ]),
-      ];
-    },
+    ok: () =>
+      Popover(
+        {
+          ...rest,
+          open: true,
+          anchor: () => store.popper.reference?.$el,
+          onClose: () => store.hide(),
+          onKeyDown(event) {
+            rest.onKeyDown?.(event);
+            if (!event.defaultPrevented) handleKeyDown(event);
+          },
+        },
+        typeof children === "function" ? children() : children,
+      ),
   });
 }
 
@@ -325,9 +240,14 @@ export function Item(
 ) {
   const { store, panelIndex, option, ...rest } = props;
 
-  return View(
+  return Button(
     {
       ...rest,
+      disabled: !!option.disabled,
+      attributes: {
+        ...rest.attributes,
+        "data-value": String(option.value),
+      },
       onClick() {
         store.clickOption(panelIndex, option);
       },
@@ -377,6 +297,7 @@ export function Search(
           state_.as(v);
         }),
       );
+      return listener$.destroy;
     },
     ok() {
       return [
@@ -419,11 +340,10 @@ export function SearchResults(
   const { store, ...rest } = props;
   const state_ = refobj(store.state);
 
-  store.onStateChange((v) => {
-    state_.as(v);
-  });
-
   return Show({
+    onMounted() {
+      return store.onStateChange((value) => state_.as(value));
+    },
     when: computed(state_, (s) =>
       Boolean(s.search && s.searchKeyword && s.searchResults.length > 0),
     ),

@@ -8,7 +8,7 @@ import {
   ref,
   refobj,
 } from "@timeless/timeless";
-import { For, Show, View, ViewProps } from "@timeless/timeless";
+import { For, Show, ScrollView, View, ViewProps } from "@timeless/timeless";
 
 import { CascaderOption } from "@timeless/timeless";
 
@@ -46,6 +46,7 @@ export function Cascader(
             state_.as(v);
           }),
         );
+        return listener$.destroy;
       },
     },
     [
@@ -53,6 +54,10 @@ export function Cascader(
         {
           store,
           id,
+          attributes: {
+            ...rest.attributes,
+            n: `${rest.attributes?.n ?? "cascader"}-trigger`,
+          },
           class: classNames([
             "flex h-8 w-full items-center justify-between gap-1.5 rounded-lg border border-input bg-transparent px-2.5 py-2 text-sm whitespace-nowrap transition-colors outline-none select-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-50 [&>span]:line-clamp-1 dark:bg-input/30 [&_svg]:pointer-events-none [&_svg]:shrink-0 [&_svg:not([class*='size-'])]:size-4",
             computed(state_, (d) => {
@@ -67,16 +72,11 @@ export function Cascader(
           onMouseLeave() {
             hovering_.as(false);
           },
-          onMounted(event) {
-            const el = event.target;
-            el.addEventListener("mousedown", (e) => {
-              e.stopPropagation();
-            });
-          },
         },
         [
           ui.CascaderPrimitive.Value({
             store,
+            attributes: { n: "cascader-value" },
             class: computed(state_, (d) => {
               return d.value != null && d.value.length > 0
                 ? "text-foreground"
@@ -90,18 +90,35 @@ export function Cascader(
                 ui.CascaderPrimitive.Clear(
                   {
                     store,
+                    attributes: {
+                      n: "cascader-clear",
+                      "aria-label": "清空选择",
+                    },
                     class:
                       "flex items-center justify-center cursor-pointer text-zinc-400 hover:text-zinc-600 dark:text-zinc-500 dark:hover:text-zinc-300",
                   },
-                  [Icon({ name: "circle-x" })],
+                  [
+                    Icon({
+                      name: "circle-x",
+                      attributes: { n: "cascader-clear-icon" },
+                    }),
+                  ],
                 ),
               ];
             },
             else() {
               return [
                 ui.CascaderPrimitive.Icon(
-                  { class: "size-4 text-muted-foreground" },
-                  [Icon({ name: "chevron-down" })],
+                  {
+                    class: "size-4 text-muted-foreground",
+                    attributes: { n: "cascader-indicator" },
+                  },
+                  [
+                    Icon({
+                      name: "chevron-down",
+                      attributes: { n: "cascader-indicator-icon" },
+                    }),
+                  ],
                 ),
               ];
             },
@@ -131,6 +148,7 @@ export function Cascader(
           // 搜索框
           ui.CascaderPrimitive.Search({
             store,
+            attributes: { n: "cascader-search" },
             class:
               "w-full border-b border-border px-3 py-2 text-sm outline-none placeholder:text-muted-foreground",
           }),
@@ -138,6 +156,7 @@ export function Cascader(
           ui.CascaderPrimitive.SearchResults(
             {
               store,
+              attributes: { n: "cascader-search-results" },
               class: "max-h-72 overflow-auto p-1",
             },
             [
@@ -148,13 +167,18 @@ export function Cascader(
                     {
                       store,
                       result,
+                      attributes: { n: "cascader-search-result" },
                       class:
                         "relative flex w-full cursor-default select-none items-center rounded-md py-1 px-1.5 text-sm outline-hidden transition-colors hover:bg-accent hover:text-accent-foreground",
                     },
                     [
-                      View({ class: "tt-content-inline" }, [
-                        result.path.map((o) => o.label).join(" / "),
-                      ]),
+                      View(
+                        {
+                          class: "tt-content-inline",
+                          attributes: { n: "cascader-search-result-label" },
+                        },
+                        [result.path.map((o) => o.label).join(" / ")],
+                      ),
                     ],
                   );
                 },
@@ -164,6 +188,7 @@ export function Cascader(
           // 面板区域 - 在搜索模式下隐藏
           View(
             {
+              attributes: { n: "cascader-panels" },
               class: computed(state_, (d) => {
                 return d.search && d.searchKeyword ? "hidden" : "flex";
               }),
@@ -180,10 +205,12 @@ export function Cascader(
                     // console.log("the state change, find new options", t);
                     return t ? t.options : [];
                   });
-                  return View(
+                  return ScrollView(
                     {
+                      horizontal: "hidden",
+                      attributes: { n: `cascader-panel-${idx.value}` },
                       class:
-                        "cascader__panel min-w-36 max-h-72 overflow-auto p-1 border-r border-border last:border-r-transparent",
+                        "cascader__panel min-w-36 max-h-72 p-1 border-r border-border last:border-r-transparent",
                     },
                     [
                       For({
@@ -207,6 +234,7 @@ export function Cascader(
                               store,
                               panelIndex: idx.value,
                               option,
+                              attributes: { n: "cascader-option" },
                               class: classNames([
                                 "relative flex w-full cursor-default select-none items-center justify-between gap-1.5 rounded-md py-1 px-1.5 text-sm outline-hidden transition-colors",
                                 computed(matched_opt, (d) => {
@@ -235,17 +263,29 @@ export function Cascader(
                               ]),
                             },
                             [
-                              ui.CascaderPrimitive.ItemText({}, [option.label]),
+                              ui.CascaderPrimitive.ItemText(
+                                { attributes: { n: "cascader-option-label" } },
+                                [option.label],
+                              ),
                               ui.CascaderPrimitive.ItemIndicator(
                                 {
                                   store,
+                                  attributes: {
+                                    n: "cascader-option-indicator",
+                                  },
                                   hasChildren: Boolean(
                                     option.children &&
                                     option.children.length > 0,
                                   ),
                                   class: "size-4 text-muted-foreground",
                                 },
-                                [Icon({ name: "chevron-right", size: 16 })],
+                                [
+                                  Icon({
+                                    name: "chevron-right",
+                                    size: 16,
+                                    attributes: { n: "cascader-option-icon" },
+                                  }),
+                                ],
                               ),
                             ],
                           );
