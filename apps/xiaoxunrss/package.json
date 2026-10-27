@@ -1,0 +1,31 @@
+{
+  "name": "@timeless/xiaoxunrss",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tm dev --web",
+    "dev:web": "tm dev --web",
+    "dev:macos": "tm dev --macos",
+    "build": "tm build --web",
+    "build:web": "tm build --web",
+    "build:macos": "tm build --macos",
+    "build:windows": "tm build --windows",
+    "generate:icon:macos": "sh scripts/generate-macos-icon.sh",
+    "test": "vitest run --config vitest.config.ts",
+    "test:native": "node tests/native-build.mjs",
+    "build:test-fixture": "vite build --config tests/vite.fixture.config.ts"
+  },
+  "dependencies": {
+    "@timeless/timeless": "workspace:*",
+    "@timeless/timeless-dom": "workspace:*",
+    "@timeless/timeless-macos": "workspace:*",
+    "@timeless/timeless-native": "workspace:*",
+    "@timeless/timeless-windows": "workspace:*"
+  },
+  "devDependencies": {
+    "@timeless/cli": "workspace:*",
+    "@timeless/inner-vite-plugin": "workspace:*",
+    "vite": "^8.0.0-beta.16"
+  }
+}

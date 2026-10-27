@@ -1,0 +1,39 @@
+{
+  "app": {
+    "name": "XiaoxunRSS",
+    "title": "小讯",
+    "version": "0.1.0",
+    "buildNumber": "1",
+    "identifier": "com.funzm.xiaoxunrss",
+    "description": "小讯 RSS 阅读器",
+    "logo": "assets/logo.png"
+  },
+  "window": {
+    "width": 1200,
+    "height": 800,
+    "minWidth": 960,
+    "minHeight": 480,
+    "resizable": true
+  },
+  "platforms": {
+    "macos": {
+      "viteConfig": "vite.macos.config.ts",
+      "bundle": "dist/macos/app.js",
+      "icon": "assets/logo.macos.icns",
+      "minimumSystemVersion": "13.0",
+      "category": "public.app-category.news"
+    },
+    "windows": {
+      "viteConfig": "vite.windows.config.ts",
+      "bundle": "dist/windows/app.js",
+      "icon": "assets/logo.ico",
+      "companyName": "funzm"
+    },
+    "web": {
+      "viteConfig": "vite.config.ts",
+      "startUrl": "./",
+      "themeColor": "#2563eb",
+      "backgroundColor": "#f6f9fe"
+    }
+  }
+}

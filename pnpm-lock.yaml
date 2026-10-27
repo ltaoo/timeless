@@ -598,6 +598,34 @@ importers:
         specifier: ^8.0.0-beta.16
         version: 8.0.0-beta.16(@types/node@25.0.9)(esbuild@0.27.4)(jiti@2.6.1)(less@4.6.7)(terser@5.46.0)(yaml@2.8.3)
 
+  apps/xiaoxunrss:
+    dependencies:
+      '@timeless/timeless':
+        specifier: workspace:*
+        version: link:../../packages/timeless
+      '@timeless/timeless-dom':
+        specifier: workspace:*
+        version: link:../../packages/timeless-dom
+      '@timeless/timeless-macos':
+        specifier: workspace:*
+        version: link:../../packages/timeless-macos
+      '@timeless/timeless-native':
+        specifier: workspace:*
+        version: link:../../packages/timeless-native
+      '@timeless/timeless-windows':
+        specifier: workspace:*
+        version: link:../../packages/timeless-windows
+    devDependencies:
+      '@timeless/cli':
+        specifier: workspace:*
+        version: link:../../packages/cli
+      '@timeless/inner-vite-plugin':
+        specifier: workspace:*
+        version: link:../../packages/vite-plugin
+      vite:
+        specifier: ^8.0.0-beta.16
+        version: 8.0.0-beta.16(@types/node@25.0.9)(esbuild@0.27.4)(jiti@2.6.1)(less@4.6.7)(terser@5.46.0)(yaml@2.8.3)
+
   packages/a2ui:
     dependencies:
       '@timeless/timeless':
