@@ -7,6 +7,10 @@ import { parseRichText } from "@/content/rich-text-document";
 import { patch } from "@/hmr/patch";
 
 describe("RichText", () => {
+  it("keeps code and highlights readable with an inherited light foreground", () => {
+    const doc = parseRichText('<article style="color:#fff"><code>code</code><mark>mark</mark><code style="color:#123456">custom</code></article>');
+    expect(doc.spans.map((span) => span.style.color)).toEqual(["#171717", "#171717", "#123456"]);
+  });
   it("retains Markdown and HTML image metadata without merging surrounding runs", () => {
     const doc = parseRichText(
       "😀 before ![picture](https://example.com/image.png) after",

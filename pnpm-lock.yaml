@@ -355,6 +355,9 @@ importers:
 
   apps/web-shadcn:
     dependencies:
+      '@timeless/a2ui':
+        specifier: workspace:*
+        version: link:../../packages/a2ui
       '@timeless/shadcn':
         specifier: workspace:*
         version: link:../../packages/shadcn

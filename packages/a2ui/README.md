@@ -74,6 +74,10 @@ renderer.processMessage({
 
 ## 流与生命周期
 
+`renderMessages` / `A2UIRenderer` 生成 Timeless Primitive 视图，可以交给 macOS 宿主的 `render(renderer.element)` 渲染。共享示例见 [Article 富文本页](../../apps/web-shadcn/src/examples/simple/pages/article-view.js)：在 `index.macos.html` 入口选中文字后点击「摘录」，Popover 读取本地多条 JSONL 消息显示单词卡片。该示例覆盖 Card、Row / Column、List 模板、Text、Divider、TextField、Button，以及输入绑定、action 回传和数据更新；AppKit 测试验证实际鼠标点击与输入，其他 Catalog 组件仍取决于宿主实现。
+
+原生端可通过自己的传输层取得消息，再调用 `processMessage`；下面的 `renderStream` 需要运行环境提供 Fetch / EventSource 等 Web 传输 API。
+
 ```ts
 import { renderStream } from "@timeless/a2ui";
 const renderer = renderStream("/ui", {

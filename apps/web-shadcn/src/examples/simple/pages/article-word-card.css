@@ -1,0 +1,36 @@
+.article-word-card [n="a2ui-Column:body:content"] {
+  gap: 10px;
+}
+
+.article-word-card [n="a2ui-List:examples:content"] {
+  gap: 8px;
+}
+
+.article-word-card [n="a2ui-Text:pronunciation:content"],
+.article-word-card [n="a2ui-Text:example-zh:content"],
+.article-word-card [n="a2ui-Text:hint:content"] {
+  color: var(--muted-foreground);
+}
+
+.article-word-card [n="a2ui-TextField:note:input"] {
+  width: 100%;
+  height: 34px;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background-color: var(--background);
+  color: var(--foreground);
+}
+
+.article-word-card [n="a2ui-Button:add:content"] {
+  width: 100%;
+  padding: 8px 12px;
+  border-radius: 6px;
+  color: white;
+}
+
+.article-word-card [n="a2ui-TextField:note:input"]:focus-visible,
+.article-word-card [n="a2ui-Button:add:content"]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}

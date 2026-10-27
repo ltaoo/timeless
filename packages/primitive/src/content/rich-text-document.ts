@@ -187,10 +187,14 @@ export function parseRichText(
     if (["em", "i"].includes(tag)) own["font-style"] = "italic";
     if (["s", "del"].includes(tag)) own["text-decoration"] = "line-through";
     if (tag === "u") own["text-decoration"] = "underline";
-    if (tag === "mark") own["background-color"] = "#fff2a8";
+    if (tag === "mark") {
+      own["background-color"] = "#fff2a8";
+      own.color = "#171717";
+    }
     if (tag === "code" || tag === "pre") {
       own["font-family"] = "monospace";
       own["background-color"] = "#eeeeee";
+      own.color = "#171717";
     }
     if (/^h[1-6]$/.test(tag)) {
       own["font-size"] = `${[2, 1.5, 1.25, 1.1, 1, 1][Number(tag[1]) - 1]}em`;

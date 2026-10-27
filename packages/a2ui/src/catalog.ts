@@ -577,8 +577,8 @@ export function createBasicCatalog(
         {
           attributes: {
             ...semantic(context),
-            disabled: context.watch(() => context.errors().length > 0),
           },
+          disabled: context.watch(() => context.errors().length > 0),
           style: {
             backgroundColor:
               context.definition.variant === "primary"

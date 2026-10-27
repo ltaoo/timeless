@@ -29,6 +29,7 @@
     "vite": "^8.0.0-beta.16"
   },
   "dependencies": {
+    "@timeless/a2ui": "workspace:*",
     "@timeless/shadcn": "workspace:*",
     "@timeless/timeless": "workspace:*",
     "@timeless/timeless-dom": "workspace:*",

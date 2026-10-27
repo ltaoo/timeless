@@ -14,6 +14,7 @@
 import { DerivedRef, isRef, Ref } from "@timeless/inner-reactive";
 
 import { MountedEvent } from "@/event";
+import type { HostRect } from "@timeless/inner-base";
 
 import { Box, BoxProps } from "./box";
 import {
@@ -28,12 +29,23 @@ export type {
   RichTextFormat,
 } from "./rich-text-document";
 
+export type RichTextSelection = {
+  text: string;
+  /** UTF-16 offsets in the rendered text. */
+  start: number;
+  end: number;
+  rect: HostRect | null;
+  rects: HostRect[];
+  viewport: { width: number; height: number };
+};
+
 /** Props for RichText component */
 export type RichTextProps = BoxProps & {
   /** HTML by default, or Markdown when format is "markdown". */
   content: string | DerivedRef<string> | Ref<string>;
   format?: RichTextFormat;
   onLinkPress?: (url: string) => void;
+  onSelectionChange?: (selection: RichTextSelection) => void;
 };
 
 /** Internal state for RichText */
@@ -50,7 +62,13 @@ type RichTextState = {
  * @returns A TimelessElement representing rich text content
  */
 export function RichText(props: RichTextProps) {
-  const { content, format = "html", onLinkPress, ...rest } = props;
+  const {
+    content,
+    format = "html",
+    onLinkPress,
+    onSelectionChange,
+    ...rest
+  } = props;
 
   let $elm: any = null;
 
@@ -105,7 +123,7 @@ export function RichText(props: RichTextProps) {
       $elm = v;
     },
     state,
-    events: { ...events, onLinkPress },
+    events: { ...events, onLinkPress, onSelectionChange },
     _hmr_dispose: box$.methods.destroy,
     onMounted(event: MountedEvent) {
       state.rendered = true;
@@ -122,6 +140,7 @@ export function RichText(props: RichTextProps) {
       if (rest.onUnmounted) {
         rest.onUnmounted();
       }
+      $elm?.destroy?.();
       box$.methods.destroy();
       state.rendered = false;
       $elm = null;

@@ -21,6 +21,9 @@ export function DOMRichText(props: {
 }): DOMRichText {
   const t = "rich-text";
   const box$ = HostElement({ $elm: null, t, build: props.build });
+  let selection_handler = (props.elm.events as any)?.onSelectionChange;
+  const cleanups: (() => void)[] = [];
+  let previous_selection = "";
   let link_handler = (props.elm.events as any)?.onLinkPress;
   const link_press = (event: Event) => {
     const $elm = box$.methods.get$elm();
@@ -30,6 +33,75 @@ export function DOMRichText(props: {
       link_handler(link.getAttribute("href") ?? "");
     }
   };
+
+  function publish_selection() {
+    if (!selection_handler) return;
+    const root = box$.methods.get$elm();
+    const selection = root?.ownerDocument.getSelection();
+    const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const view = root?.ownerDocument.defaultView;
+    let result: any = {
+      text: "",
+      start: 0,
+      end: 0,
+      rect: null,
+      rects: [],
+      viewport: {
+        width: view?.innerWidth ?? 0,
+        height: view?.innerHeight ?? 0,
+      },
+    };
+    if (
+      range &&
+      root.contains(range.startContainer) &&
+      root.contains(range.endContainer)
+    ) {
+      const prefix = root.ownerDocument.createRange();
+      prefix.selectNodeContents(root);
+      prefix.setEnd(range.startContainer, range.startOffset);
+      const start = prefix.toString().length,
+        text = range.toString();
+      const plain = (rect: DOMRect) => ({
+        x: rect.x,
+        y: rect.y,
+        left: rect.left,
+        top: rect.top,
+        right: rect.right,
+        bottom: rect.bottom,
+        width: rect.width,
+        height: rect.height,
+      });
+      const rects = selection.isCollapsed
+        ? []
+        : Array.from(range.getClientRects())
+            .filter((rect) => rect.width > 0 && rect.height > 0)
+            .map(plain);
+      result = {
+        ...result,
+        start,
+        end: start + text.length,
+        text,
+        rects,
+        rect: rects.length ? plain(range.getBoundingClientRect()) : null,
+      };
+    }
+    const serialized = JSON.stringify(result);
+    if (serialized === previous_selection) return;
+    previous_selection = serialized;
+    selection_handler(result);
+  }
+  function bind_selection(root: HTMLDivElement) {
+    const doc = root.ownerDocument;
+    if (!selection_handler || !doc || cleanups.length) return;
+    doc.addEventListener("selectionchange", publish_selection);
+    doc.addEventListener("scroll", publish_selection, true);
+    doc.defaultView?.addEventListener("resize", publish_selection);
+    cleanups.push(() => {
+      doc.removeEventListener("selectionchange", publish_selection);
+      doc.removeEventListener("scroll", publish_selection, true);
+      doc.defaultView?.removeEventListener("resize", publish_selection);
+    });
+  }
 
   const methods = {
     set_document(document: RichTextDocument) {
@@ -44,9 +116,21 @@ export function DOMRichText(props: {
     ...box$.methods,
     setupEventListener(events: any) {
       link_handler = events?.onLinkPress;
+      selection_handler = events?.onSelectionChange;
+      const root = box$.methods.get$elm();
+      if (root) bind_selection(root);
       box$.methods.setupEventListener(events);
     },
     t,
+    clearSelection() {
+      box$.methods.get$elm()?.ownerDocument.getSelection()?.removeAllRanges();
+      publish_selection();
+    },
+    destroy() {
+      cleanups.splice(0).forEach((cleanup) => cleanup());
+      const root = box$.methods.get$elm();
+      root?.removeEventListener("click", link_press);
+    },
     getType() {
       return "view";
     },
@@ -69,6 +153,7 @@ export function DOMRichText(props: {
       );
       box$.methods.setupEventListener(props.elm.events);
       $elm.addEventListener("click", link_press);
+      bind_selection($elm);
       return $elm;
     },
     hydrate(elm: TimelessElement, $elm: HTMLDivElement) {
@@ -76,6 +161,7 @@ export function DOMRichText(props: {
       box$.methods.setupEventListener(elm.events);
       link_handler = (elm.events as any)?.onLinkPress;
       $elm.addEventListener("click", link_press);
+      bind_selection($elm);
     },
   };
 }
