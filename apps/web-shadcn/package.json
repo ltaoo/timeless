@@ -30,6 +30,7 @@
   },
   "dependencies": {
     "@timeless/a2ui": "workspace:*",
+    "@timeless/provider-macos": "workspace:*",
     "@timeless/shadcn": "workspace:*",
     "@timeless/timeless": "workspace:*",
     "@timeless/timeless-dom": "workspace:*",

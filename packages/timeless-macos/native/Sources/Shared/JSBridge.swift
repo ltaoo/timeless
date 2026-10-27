@@ -67,6 +67,7 @@ enum NativeNode {
 class JSBridge {
 
     private let ctx: JSContext
+    private var provider: MacOSProviderBridge?
     private(set) var runtimeErrors: [String] = []
 
     /// File path for dev mode; nil = load from app bundle (production).
@@ -98,6 +99,7 @@ class JSBridge {
         setupRenderBridge()
         setupRelayoutBridge()
         setupAppearanceBridge()
+        provider = MacOSProviderBridge(context: ctx)
     }
 
     /// Evaluate the app script. Call `onRender` before this to capture the initial tree.
@@ -112,10 +114,16 @@ class JSBridge {
     /// Hot-reload: clear timers, re-evaluate the script. Refs restore via __native_hmr.
     func reload() {
         guard let devPath = devScriptPath else { return }
+        provider?.reset()
         let refCount = ctx.evaluateScript("Object.keys(globalThis.__native_hmr.data.__hmr_refs).length")?.toInt32() ?? 0
         print("[HMR] Clearing timers, \(refCount) refs preserved")
         clearAllTimers()
         loadScriptFromFile(devPath, label: "app (hmr)")
+    }
+
+    deinit {
+        provider?.reset()
+        clearAllTimers()
     }
 
     // MARK: - Private Setup

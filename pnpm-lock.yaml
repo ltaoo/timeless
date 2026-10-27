@@ -358,6 +358,9 @@ importers:
       '@timeless/a2ui':
         specifier: workspace:*
         version: link:../../packages/a2ui
+      '@timeless/provider-macos':
+        specifier: workspace:*
+        version: link:../../packages/provider-macos
       '@timeless/shadcn':
         specifier: workspace:*
         version: link:../../packages/shadcn
@@ -799,6 +802,15 @@ importers:
       typedoc:
         specifier: ^0.28.19
         version: 0.28.19(typescript@5.9.3)
+
+  packages/provider-macos:
+    dependencies:
+      '@timeless/inner-kit':
+        specifier: workspace:*
+        version: link:../kit
+      '@timeless/timeless':
+        specifier: workspace:*
+        version: link:../timeless
 
   packages/provider-memory:
     dependencies:

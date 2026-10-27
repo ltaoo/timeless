@@ -1,0 +1,26 @@
+{
+  "name": "@timeless/provider-macos",
+  "version": "0.34.2",
+  "type": "module",
+  "main": "dist/index.cjs",
+  "module": "dist/timeless.provider-macos.esm.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/timeless.provider-macos.esm.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": [
+    "dist",
+    "README.md"
+  ],
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "@timeless/timeless": "workspace:*",
+    "@timeless/inner-kit": "workspace:*"
+  }
+}
