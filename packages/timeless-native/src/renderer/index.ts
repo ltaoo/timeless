@@ -1,8 +1,10 @@
-import { type TimelessElement, isElement, patch } from "@timeless/timeless";
+import { addNativeEventListener } from "../events";
+import { type TimelessElement, isElement, patch, getPlatform, setPlatform } from "@timeless/timeless";
 import {
   batchNativeStyles,
   bindNativeStyleRoot,
   clearNativeLayout,
+  detachNativeStyles,
   refreshNativeStyles,
   invalidateNativeStyles,
 } from "../stylesheet";
@@ -248,8 +250,8 @@ export function nativePlatform() {
       if (idx !== -1) {
         parent.children[idx] = newDom;
         newDom.parentNode = parent;
+        detachNativeStyles(oldDom);
         invalidateNativeStyles(parent, "structure", ["children"]);
-        oldDom.parentNode = null;
         if (typeof parent._onChildReplaced === "function") {
           parent._onChildReplaced(idx, newDom);
         }
@@ -261,7 +263,7 @@ export function nativePlatform() {
       const idx = parent.children.indexOf(dom);
       if (idx !== -1) {
         parent.children.splice(idx, 1);
-        dom.parentNode = null;
+        detachNativeStyles(dom);
         invalidateNativeStyles(parent, "structure", ["children"]);
         if (typeof parent._onChildRemoved === "function") {
           parent._onChildRemoved(idx);
@@ -350,3 +352,5 @@ export function render(elm: TimelessElement) {
   console.error("[Render] Root Element can't be lazy element");
   return;
 }
+
+setPlatform({ ...getPlatform(), addEventListener: addNativeEventListener, patchBodyStyle() {} });

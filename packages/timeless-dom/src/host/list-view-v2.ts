@@ -23,6 +23,7 @@ type Entry = {
 
 export type DOMListViewV2 = VNodeView<HTMLDivElement> & {
   t: "list-view-v2";
+  setScrollTop(value: number): void;
   render(): HTMLDivElement;
   hydrate(
     elm: TimelessElement,
@@ -76,6 +77,7 @@ export function DOMListViewV2(props: {
   let cancel_render: (() => void) | null = null;
   let render_pending = false;
   let reached_bottom = false;
+  let pending_scroll_top: number | undefined;
   let destroyed = false;
   let last_range = { start: 0, end: 0, visibleStart: 0 };
 
@@ -286,6 +288,11 @@ export function DOMListViewV2(props: {
     }
     update_content_height();
 
+    if (pending_scroll_top !== undefined && root) {
+      root.scrollTop = pending_scroll_top;
+      pending_scroll_top = undefined;
+    }
+
     last_range = element.model.getRange(
       current_scroll_top(),
       current_viewport_height(),
@@ -441,6 +448,10 @@ export function DOMListViewV2(props: {
 
   return {
     ...box$.methods,
+    setScrollTop(value: number) {
+      pending_scroll_top = Math.max(0, Number(value) || 0);
+      schedule_render();
+    },
     t: "list-view-v2",
     getType() {
       return "view";

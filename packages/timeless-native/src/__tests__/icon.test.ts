@@ -57,6 +57,12 @@ describe("native Icon", () => {
     const parent = View({ style: { color: "#123456" } }, [element]);
     const { dom: root } = buildAndRender(parent);
     bindNativeStyleRoot(root);
+    vi.runAllTimers();
+    expect(relayout).not.toHaveBeenCalled();
+    size.as(18);
+    vi.runAllTimers();
+    expect(relayout).toHaveBeenCalledOnce();
+    relayout.mockClear();
     const dom = root.children[0];
     const update = vi.fn();
     dom._onIconChange = update;

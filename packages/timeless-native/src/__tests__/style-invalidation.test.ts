@@ -3,7 +3,60 @@ import { Button, Checkbox, Radio, View, ref } from "@timeless/timeless";
 import { compileWebStyles } from "../../../vite-plugin/src/web-styles";
 import { buildAndRender, nativePlatform } from "../renderer";
 import type { BoxMethods } from "../host/box";
-import { registerWebStyleSheet } from "../web-styles";
+import { computeWebStyle, registerWebStyleSheet } from "../web-styles";
+
+it("reuses class tokens across selector checks and detects replacement and removal", () => {
+  vi.useFakeTimers();
+  registerWebStyleSheet(
+    "invalidation",
+    compileWebStyles(
+      `
+    .menu.selected { color: #f00 }
+    .menu:not(.selected) { color: #00f }
+    .dark .menu { background-color: #000 }
+  `,
+      "menu.css",
+    ),
+  );
+  const ancestor = {
+    type: "view",
+    attrs: { class: "dark", n: "application" },
+    style: {},
+  };
+  const node = {
+    type: "button",
+    attrs: { class: "menu selected", n: "menu-item" },
+    style: {},
+    parentNode: ancestor,
+  };
+  const split = vi.spyOn(String.prototype, "split");
+  try {
+    for (let index = 0; index < 100; index++) {
+      expect(computeWebStyle(node, {}, {}, {})).toMatchObject({
+        color: "#ff0000ff",
+        "background-color": "#000000ff",
+      });
+    }
+    expect(
+      split.mock.contexts.filter((value) => String(value) === "menu selected"),
+    ).toHaveLength(1);
+    expect(
+      split.mock.contexts.filter((value) => String(value) === "dark"),
+    ).toHaveLength(1);
+    node.attrs.class = "menu";
+    ancestor.attrs.class = "";
+    expect(computeWebStyle(node, {}, {}, {})).toMatchObject({
+      color: "#0000ffff",
+    });
+    expect(
+      computeWebStyle(node, {}, {}, {})?.["background-color"],
+    ).toBeUndefined();
+    node.attrs.class = "";
+    expect(computeWebStyle(node, {}, {}, {})?.color).toBeUndefined();
+  } finally {
+    split.mockRestore();
+  }
+});
 
 function mount(css: string, content: any) {
   vi.useFakeTimers();
@@ -21,7 +74,7 @@ function mount(css: string, content: any) {
   view.onMounted({ target: view.$elm });
   const viewport = vi.fn(() => ({ width: 1000, height: 720 }));
   (globalThis as any).__nativeBridge_viewport = viewport;
-  return { dom, viewport };
+  return { dom, viewport, view };
 }
 afterEach(() => {
   vi.runOnlyPendingTimers();
@@ -175,29 +228,37 @@ it("paints a large container without restyling descendants when inheritance is u
   expect(viewport).toHaveBeenCalledTimes(1);
 });
 
-it("propagates inherited styles and CSS variables once while coalescing descendant selectors", () => {
-  const source = View({ class: "source" }, [
-    View({ class: "target" }, ["Target"]),
-  ]);
-  const { dom, viewport } = mount(
-    `
+it.each([
+  ".source.selected",
+  ".source:is(.selected)",
+  ".source:where(.selected)",
+  ".source:not(:not(.selected))",
+])(
+  "propagates inherited styles and CSS variables with descendant selector %s",
+  (selector) => {
+    const source = View({ class: "source" }, [
+      View({ class: "target" }, ["Target"]),
+    ]);
+    const { dom, viewport } = mount(
+      `
     .source { --space: 10px }
     .source.selected { color: #f00; --space: 20px }
     .target { width: var(--space) }
-    .source.selected .target { height: 30px }
+    ${selector} .target { height: 30px }
   `,
-    source,
-  );
-  source.$elm.setStyleSet(["source", "selected"]);
-  const target = dom.children[0].children[0];
-  expect(target.style).toMatchObject({
-    color: "#ff0000ff",
-    height: "30px",
-  });
-  expect(parseFloat(target.style.width)).toBe(20);
-  expect(target.children[0].style.color).toBe("#ff0000ff");
-  expect(viewport).toHaveBeenCalledTimes(3);
-});
+      source,
+    );
+    source.$elm.setStyleSet(["source", "selected"]);
+    const target = dom.children[0].children[0];
+    expect(target.style).toMatchObject({
+      color: "#ff0000ff",
+      height: "30px",
+    });
+    expect(parseFloat(target.style.width)).toBe(20);
+    expect(target.children[0].style.color).toBe("#ff0000ff");
+    expect(viewport).toHaveBeenCalledTimes(3);
+  },
+);
 
 it("restores descendant selectors and inheritance when a hidden container is revealed", () => {
   const source = View({ class: "source hidden" }, [
@@ -209,6 +270,42 @@ it("restores descendant selectors and inheritance when a hidden container is rev
   );
   source.$elm.setStyleSet(["source", "revealed"]);
   expect(dom.children[0].children[0].children[0].style.color).toBe("#ff0000ff");
+});
+
+it("retains hidden page styles and refreshes them after ancestor changes", () => {
+  const page = View(
+    { class: "page", attributes: { n: "cached-page" } },
+    Array.from({ length: 100 }, () =>
+      View({ class: "item", attributes: { n: "cached-item" } }, ["Item"]),
+    ),
+  );
+  const { dom, viewport, view } = mount(
+    `
+    .hidden { display: none }
+    .item { background-color: #fff }
+    .dark .item { background-color: #000 }
+    .page.selected .item { border-width: 2px }
+  `,
+    page,
+  );
+  page.$elm.setStyleSet(["page", "hidden"]);
+  viewport.mockClear();
+  page.$elm.setStyleSet(["page"]);
+  expect(viewport).toHaveBeenCalledTimes(1);
+  expect(dom.children[0].children[0].style["background-color"]).toBe(
+    "#ffffffff",
+  );
+  page.$elm.setStyleSet(["page", "hidden"]);
+  view.$elm.setStyleSet(["dark"]);
+  viewport.mockClear();
+  page.$elm.setStyleSet(["page"]);
+  expect(dom.children[0].children[0].style["background-color"]).toBe(
+    "#000000ff",
+  );
+  expect(viewport.mock.calls.length).toBeGreaterThan(100);
+  page.$elm.setStyleSet(["page", "hidden"]);
+  page.$elm.setStyleSet(["page", "selected"]);
+  expect(dom.children[0].children[0].style["border-width"]).toBe("2px");
 });
 
 it.each([Checkbox, Radio])(

@@ -7,6 +7,7 @@ final class NativeVirtualList: NativeScrollView, NSTableViewDataSource, NSTableV
     private weak var renderer: NativeViewRenderer?
     private var revision = -1
     private var cells: [Int: (cell: NSTableCellView, content: NSView, node: JSValue)] = [:]
+    private var recycled: [(node: JSValue, content: NSView)] = []
 
     init(frame: NSRect, node: JSValue, renderer: NativeViewRenderer) {
         self.renderer = renderer
@@ -45,8 +46,16 @@ final class NativeVirtualList: NativeScrollView, NSTableViewDataSource, NSTableV
 
     func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
         guard let node = jsNode?.forProperty("_renderRow")?.call(withArguments: [row]), node.isObject,
-              let renderer = renderer,
-              let content = renderer.buildListRow(node, width: contentSize.width, height: self.tableView(tableView, heightOfRow: row)) else { return nil }
+              let renderer = renderer else { return nil }
+        let content: NSView
+        let height = self.tableView(tableView, heightOfRow: row)
+        if let index = recycled.firstIndex(where: { $0.node.jsValueRef == node.jsValueRef }) {
+            content = recycled.remove(at: index).content
+            renderer.layoutListRow(node, view: content, width: contentSize.width, height: height)
+        } else {
+            guard let built = renderer.buildListRow(node, width: contentSize.width, height: height) else { return nil }
+            content = built
+        }
         let identifier = NSUserInterfaceItemIdentifier("virtual-list-cell")
         let cell = tableView.makeView(withIdentifier: identifier, owner: self) as? NSTableCellView ?? NSTableCellView()
         cell.identifier = identifier
@@ -62,8 +71,12 @@ final class NativeVirtualList: NativeScrollView, NSTableViewDataSource, NSTableV
     }
 
     private func release(_ row: Int) {
-        cells.removeValue(forKey: row)
-        jsNode?.forProperty("_releaseRow")?.call(withArguments: [row])
+        guard let entry = cells.removeValue(forKey: row) else { return }
+        if jsNode?.forProperty("_releaseRow")?.call(withArguments: [row])?.toBool() == true {
+            entry.content.removeFromSuperview()
+            recycled.append((entry.node, entry.content))
+            if recycled.count > 6 { recycled.removeFirst() }
+        }
     }
 
     override func synchronizeDocument() {
@@ -72,6 +85,7 @@ final class NativeVirtualList: NativeScrollView, NSTableViewDataSource, NSTableV
         let nextRevision = Int(jsNode?.forProperty("revision")?.toInt32() ?? 0)
         if revision != nextRevision {
             Array(cells.keys).forEach(release)
+            recycled.removeAll()
             revision = nextRevision
             table.reloadData()
         }

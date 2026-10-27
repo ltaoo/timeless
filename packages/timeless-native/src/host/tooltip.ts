@@ -12,6 +12,7 @@ export function NativeTooltip(props: {
     ...props,
     elm: {
       ...props.elm,
+      events: {},
       state: {
         style: { alignSelf: "flex-start" },
         attributes: { n: `${state.attributes?.n ?? "tooltip"}-trigger` },

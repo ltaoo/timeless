@@ -63,14 +63,14 @@ export function NativeView(props: {
       handler: (event: any) => void,
       options?: any,
     ) {
-      $elm.listeners[type] = handler;
+      return methods.addEventListener(type, handler, options);
     },
     removeEventListener(
       type: string,
       handler: (event: any) => void,
       options?: any,
     ) {
-      delete $elm.listeners[type];
+      methods.removeEventListener(type, handler, options);
     },
     render() {
       box$.methods.set$elm($elm);

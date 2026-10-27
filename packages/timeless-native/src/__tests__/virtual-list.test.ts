@@ -15,6 +15,54 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+it("recycles reactive row templates, refreshes inherited styles and disposes the pool on source changes", () => {
+  vi.useFakeTimers();
+  const items = ref(Array.from({ length: 10000 }, (_, id) => ({ id, title: `Item ${id}` })));
+  const unmount = vi.fn();
+  const render = vi.fn((item) => View({ onUnmounted: unmount }, [computed(item, (value: any) => value.title)]));
+  const list = ListViewV2({ each: items, recycle: () => "item", render });
+  const root = View({ style: { color: "#123456" } }, [list]);
+  const { dom } = buildAndRender(root);
+  const node = dom.children[0];
+  const first = node._renderRow(0);
+  expect(node._releaseRow(0)).toBe(true);
+  expect(node.children).toHaveLength(0);
+  root.$elm.setStyle({ color: "#abcdef" });
+  const second = node._renderRow(1);
+  expect(second).toBe(first);
+  expect(second.attrs["data-index"]).toBe("1");
+  const text = (entry: any): any => entry.type === "text" ? entry : entry.children.map(text).find(Boolean);
+  expect(text(second).value).toBe("Item 1");
+  expect(text(second).style.color).toBe("#abcdef");
+  expect(render).toHaveBeenCalledOnce();
+  expect(unmount).not.toHaveBeenCalled();
+  node._releaseRow(1);
+  items.as([{ id: 0, title: "Reset" }]);
+  expect(unmount).toHaveBeenCalledOnce();
+  expect(node._renderRow(0)).not.toBe(first);
+  root.onUnmounted(); list.onUnmounted();
+  expect(unmount).toHaveBeenCalledTimes(2);
+});
+
+it("keeps at most six offscreen row templates and destroys them with the list", () => {
+  vi.useFakeTimers();
+  const unmount = vi.fn();
+  const list = ListViewV2({
+    each: Array.from({ length: 20 }, (_, id) => ({ id })),
+    recycle: (item) => item.id,
+    render: () => View({ onUnmounted: unmount }, []),
+  });
+  const { dom } = buildAndRender(list);
+  for (let index = 0; index < 20; index++) {
+    dom._renderRow(index);
+    dom._releaseRow(index);
+  }
+  expect(dom.children).toHaveLength(0);
+  expect(unmount).toHaveBeenCalledTimes(14);
+  list.onUnmounted();
+  expect(unmount).toHaveBeenCalledTimes(20);
+});
+
 it("resolves each node's styles once when mounting a virtual row", () => {
   vi.useFakeTimers();
   const list = ListViewV2({

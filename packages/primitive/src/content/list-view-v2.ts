@@ -41,6 +41,8 @@ export type ListViewV2Props<T extends Record<string, unknown>> = BoxProps & {
   /** Content shown when each is empty; callbacks are evaluated lazily. */
   empty?: ViewChildren;
   key?: ListViewV2Key<T>;
+  /** Native template key; read item/index reactively. Pooled views stay mounted until discarded. */
+  recycle?: (item: T, index: number) => unknown;
   size?: number;
   buffer?: number;
   itemHeight?: ListViewV2ItemHeight<T>;
@@ -228,6 +230,7 @@ export type ListViewV2Model<T extends Record<string, unknown>> = ReturnType<
 export type ListViewV2Config<T extends Record<string, unknown>> = Pick<
   ListViewV2Props<T>,
   | "key"
+  | "recycle"
   | "size"
   | "buffer"
   | "itemHeight"
@@ -258,6 +261,7 @@ export function ListViewV2<T extends Record<string, unknown>>(
     render,
     empty,
     key,
+    recycle,
     size = 4,
     buffer = 0,
     itemHeight = 40,
@@ -335,6 +339,7 @@ export function ListViewV2<T extends Record<string, unknown>>(
     source: each,
     config: {
       key,
+      recycle,
       size,
       buffer,
       itemHeight,

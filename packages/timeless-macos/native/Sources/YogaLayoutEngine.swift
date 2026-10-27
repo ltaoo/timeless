@@ -3,6 +3,13 @@ import yoga
 
 /// Holds text measurement context for Yoga's C measure callback.
 final class TextMeasureContext {
+    private static let sizeCache: NSCache<NSArray, NSValue> = {
+        let cache = NSCache<NSArray, NSValue>()
+        cache.countLimit = 2048
+        cache.totalCostLimit = 2 * 1024 * 1024
+        return cache
+    }()
+    private(set) static var measurementCount = 0
     let text: String
     let font: NSFont
     var document: [String: Any]?
@@ -16,14 +23,20 @@ final class TextMeasureContext {
 
     func plainTextSize(_ value: String, width: CGFloat, widthMode: YGMeasureMode) -> NSSize {
         if value.isEmpty { return .zero }
+        let wraps = style["white-space"] != "nowrap"
+        let constraint = widthMode == .undefined || !wraps ? CGFloat.greatestFiniteMagnitude : width
+        let key: NSArray = [font, NSNumber(value: Double(constraint)), NSNumber(value: wraps), value as NSString]
+        if let cached = Self.sizeCache.object(forKey: key) { return cached.sizeValue }
         let cell = NSTextFieldCell(textCell: value)
         cell.font = font
-        let wraps = style["white-space"] != "nowrap"
         cell.wraps = wraps
         cell.isScrollable = !wraps
         cell.lineBreakMode = wraps ? .byWordWrapping : .byClipping
         let size = widthMode == .undefined || !wraps ? cell.cellSize : cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude))
-        return NSSize(width: ceil(size.width), height: ceil(size.height))
+        let measured = NSSize(width: ceil(size.width), height: ceil(size.height))
+        Self.measurementCount += 1
+        Self.sizeCache.setObject(NSValue(size: measured), forKey: key, cost: value.utf16.count * 2 + 128)
+        return measured
     }
 
     func needsLayout(for value: String) -> Bool {
@@ -340,7 +353,8 @@ enum YogaLayoutEngine {
             ("max-height", YGNodeStyleSetMaxHeight, YGNodeStyleSetMaxHeightPercent),
         ] {
             if let value = style[key] {
-                if value.hasSuffix("%"), let percent = Float(value.dropLast()) { percentSetter(node, percent) }
+                if value == "none" && key.hasPrefix("max-") { setter(node, .nan) }
+                else if value.hasSuffix("%"), let percent = Float(value.dropLast()) { percentSetter(node, percent) }
                 else { setter(node, Float(parsePx(value))) }
             }
         }

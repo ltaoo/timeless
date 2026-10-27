@@ -88,6 +88,8 @@ export function FloatingPageView(model) {
               side: "top",
               align: "center",
               onClose: model.closeTooltip,
+              onMouseEnter: () => model.setTooltipState("content", true),
+              onMouseLeave: () => model.setTooltipState("content", false),
               class:
                 "w-fit max-w-xs rounded-md tt-bg-foreground px-3 py-1.5 text-xs tt-text-background",
               id: "floating-tooltip",

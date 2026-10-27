@@ -35,6 +35,7 @@ export function NativeIcon(props: {
   };
 
   const methods: BoxMethods = box$.methods;
+  let rendered = false;
 
   return {
     ...methods,
@@ -69,7 +70,7 @@ export function NativeIcon(props: {
       $elm.size = size;
       $elm.svg = svg;
       $elm._onIconChange?.();
-      if (resized) requestNativeLayout();
+      if (resized && rendered) requestNativeLayout();
     },
     setStyle(style: any) {
       methods.setStyle(style);
@@ -118,6 +119,7 @@ export function NativeIcon(props: {
       methods.setupEventListener(props.elm.events);
 
       this.setIcon(props.elm.state);
+      rendered = true;
       return $elm;
     },
     hydrate(elm: TimelessElement, $dom: any) {

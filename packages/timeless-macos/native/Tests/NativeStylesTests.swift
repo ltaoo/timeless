@@ -1,8 +1,43 @@
 import Cocoa
+import JavaScriptCore
 import XCTest
 @testable import TimelessMacOS
 
 final class NativeStylesTests: XCTestCase {
+    func testUnboundedMaximumDimensionsKeepTheViewportSize() throws {
+        _ = NSApplication.shared
+        let renderer = NativeViewRenderer(bridge: JSBridge())
+        let node = NativeNode.view(style: ["width": "100%", "height": "100%", "max-width": "none", "max-height": "none"], children: [], jsValue: nil)
+        let view = try XCTUnwrap(renderer.render(node, containerWidth: 320, containerHeight: 240))
+        XCTAssertEqual(view.frame.width, 320, accuracy: 0.1)
+        XCTAssertEqual(view.frame.height, 240, accuracy: 0.1)
+    }
+
+    func testDisplayContentsPassesPointerInputToChildrenWithoutABox() throws {
+        _ = NSApplication.shared
+        let context = try XCTUnwrap(JSContext())
+        let node = try XCTUnwrap(context.evaluateScript("({style: {display: 'contents'}, attrs: {}, listeners: {}})"))
+        let root = FlippedView(frame: NSRect(x: 0, y: 0, width: 300, height: 200))
+        let window = NSWindow(contentRect: root.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = root
+        defer { window.orderOut(nil) }
+        let contents = FlippedView(frame: .zero)
+        contents.bind(node)
+        root.addSubview(contents)
+        let button = FlippedView(frame: NSRect(x: 40, y: 50, width: 120, height: 32))
+        contents.addSubview(button)
+        let point = root.convert(NSPoint(x: 70, y: 65), to: root.superview)
+        XCTAssertTrue(root.hitTest(point) === button)
+        contents.isHidden = true
+        XCTAssertTrue(root.hitTest(point) === root)
+        contents.isHidden = false
+        node.forProperty("style")?.setValue("none", forProperty: "pointer-events")
+        XCTAssertTrue(root.hitTest(point) === root)
+        node.forProperty("style")?.setValue("auto", forProperty: "pointer-events")
+        node.forProperty("style")?.setValue("block", forProperty: "display")
+        XCTAssertTrue(root.hitTest(point) === root)
+    }
+
     func testFullRadiusAndTranslatePreserveLayoutSize() {
         let view = FlippedView(frame: CGRect(x: 0, y: 0, width: 44, height: 24))
         NativeViewRenderer.applyStyle(["border-radius": "3.40282e38px"], to: view)

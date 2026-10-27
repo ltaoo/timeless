@@ -171,3 +171,33 @@ afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
+
+it("applies a pending scroll after prepended rows have expanded the scroll range", () => {
+  vi.useFakeTimers();
+  vi.stubGlobal("document", { createElement: node });
+  vi.stubGlobal("window", { addEventListener() {}, removeEventListener() {} });
+  const items = ref([{ id: 2 }, { id: 3 }]);
+  const list = ListViewV2({ each: items, key: "id", itemHeight: 40, buffer: 0, render: () => null });
+  const host = DOMListViewV2({ elm: list, build: () => ({ render: node }) as any });
+  const root = host.render() as any;
+  let top = 0;
+  Object.defineProperty(root, "scrollTop", {
+    get: () => top,
+    set: (value: number) => {
+      const height = Number.parseFloat(root.children[0]?.style.height ?? "0");
+      top = Math.max(0, Math.min(value, height - root.clientHeight));
+    },
+  });
+  host.setScrollTop(40);
+  vi.runOnlyPendingTimers();
+  expect(root.scrollTop).toBe(40);
+  items.as([{ id: 0 }, { id: 1 }, ...items.value]);
+  host.setScrollTop(120);
+  expect(root.scrollTop).toBe(40);
+  vi.runOnlyPendingTimers();
+  expect(root.scrollTop).toBe(120);
+  expect(root.attributes.get("data-virtual-list-range-start")).toBe("3");
+  expect(list.model.getKey(3)).toBe(3);
+  host.destroy();
+  list.destroy?.();
+});

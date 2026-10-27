@@ -1,3 +1,4 @@
+import { bindNativeEventTarget, dispatchNativeGlobalEvent } from "./events";
 import {
   computeWebStyle,
   onWebStylesChange,
@@ -18,6 +19,7 @@ type StyleNode = {
   parentNode?: StyleNode;
   checked?: boolean;
   _cssVariables?: Record<string, string>;
+  _styleChildrenDirty?: boolean;
   listeners?: Record<string, (event: any) => void>;
   _nativeStyle?: {
     inline: Record<string, string>;
@@ -44,6 +46,16 @@ registry.sheets.clear();
 clearNativeLayout();
 let batch_depth = 0;
 const pending_styles = new Map<StyleNode, boolean>();
+
+/** Detached surfaces can remain visible until the next native layout; keep their last resolved theme. */
+export function detachNativeStyles(node: StyleNode) {
+  const discard = (target: StyleNode) => {
+    pending_styles.delete(target);
+    for (const child of target.children ?? []) discard(child);
+  };
+  discard(node);
+  node.parentNode = undefined;
+}
 
 /** Resolve each affected subtree once after construction or an event. */
 export function batchNativeStyles<T>(build: () => T): T {
@@ -121,6 +133,7 @@ export function registerNativeStyleSheet(id: string, rules: NativeStyleRule[]) {
 
 function state(node: StyleNode) {
   if (!node._nativeStyle) {
+    bindNativeEventTarget(node);
     node._nativeStyle = { inline: { ...node.style }, defaults: {}, states: {} };
     node._batchStyleUpdates = (update) => {
       batchNativeStyles(update);
@@ -140,7 +153,7 @@ function state(node: StyleNode) {
         const event = {
           ...payload,
           type: name,
-          target: node,
+          target: Object.prototype.hasOwnProperty.call(payload, "target") ? payload.target : node,
           currentTarget: node,
           defaultPrevented: false,
           preventDefault() {
@@ -160,6 +173,7 @@ function state(node: StyleNode) {
           !stopped &&
           !["focus", "blur", "mouseenter", "mouseleave"].includes(name)
         );
+        if (!stopped) dispatchNativeGlobalEvent(name, event);
         return event.defaultPrevented;
       });
   }
@@ -315,9 +329,14 @@ export function refreshNativeStyles(
   const inherited_changed =
     previous_variables !== node._cssVariables ||
     inherited_keys.some((key) => resolved_style[key] !== node.style[key]);
-  cascade ||=
-    node.style.display === "none" && resolved_style.display !== "none";
+  cascade ||= !!node._styleChildrenDirty;
+  // Hidden pages defer changed descendant styles until they are visible again.
+  node._styleChildrenDirty =
+    resolved_style.display === "none" && (cascade || inherited_changed);
   node.style = resolved_style;
+  if (node.type === "view" && resolved_style.position === "fixed") {
+    Object.assign(node, { type: "floating", kind: "fixed", open: true, modal: false });
+  }
   if (changed && node._onStyleChange) {
     node._onStyleChange(node.style);
     if (layout_changed) requestNativeLayout();

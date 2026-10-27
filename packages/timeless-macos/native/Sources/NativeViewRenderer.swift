@@ -82,6 +82,10 @@ class NativeViewRenderer {
     /// NSImageView, NSTextField, etc.) have internal subviews that must not
     /// be overwritten with Yoga child frames.
     private func updateFrames(view: NSView, yogaNode: YGNodeRef, node: NativeNode) {
+        if let attrs = node.javascriptValue?.forProperty("attrs"), attrs.isObject,
+           let name = attrs.forProperty("n"), name.isString {
+            view.identifier = NSUserInterfaceItemIdentifier(name.toString())
+        }
         let frame = Self.translatedFrame(YogaLayoutEngine.frame(of: yogaNode), style: node.style)
         if view.frame != frame { view.frame = frame }
         // Keep hidden native children cached until their page is shown again.
@@ -92,7 +96,6 @@ class NativeViewRenderer {
                 textMeasurements.setObject(Unmanaged<TextMeasureContext>.fromOpaque(pointer).takeUnretainedValue(), forKey: label)
             }
         }
-        view.needsDisplay = true
 
         if let placeholder = view as? NativeFloatingPlaceholder {
             placeholder.node = node
@@ -107,17 +110,21 @@ class NativeViewRenderer {
         let container = (view as? NativeScrollView)?.documentView ?? view
         guard container is FlippedView else { return }
         let previous = container.subviews.filter { bindings.object(forKey: $0) != nil }
-        var retained: [NSView] = []
+        var byIdentity: [JSValueRef: NSView] = [:]
+        for view in previous {
+            if let js = bindings.object(forKey: view) { byIdentity[js.jsValueRef] = view }
+        }
+        var retained: Set<ObjectIdentifier> = []
         for (index, child) in children.enumerated() {
             guard let childYoga = YGNodeGetChild(yogaNode, index) else { continue }
-            let existing = child.javascriptValue.flatMap { js in previous.first { bindings.object(forKey: $0)?.isEqual(to: js) == true } }
+            let existing = child.javascriptValue.flatMap { byIdentity[$0.jsValueRef] }
             if let childView = existing ?? buildNSView(node: child, yogaNode: childYoga) {
                 if childView.superview !== container { container.addSubview(childView) }
-                retained.append(childView)
+                retained.insert(ObjectIdentifier(childView))
                 updateFrames(view: childView, yogaNode: childYoga, node: child)
             }
         }
-        for old in previous where !retained.contains(where: { $0 === old }) { old.removeFromSuperview() }
+        for old in previous where !retained.contains(ObjectIdentifier(old)) { old.removeFromSuperview() }
         (view as? NativeScrollView)?.synchronizeDocument()
     }
 
@@ -779,7 +786,7 @@ class NativeViewRenderer {
         if let decoration = (view as? FlippedView)?.decoration ?? (view as? StyledTextField)?.decoration ?? (view as? StyledTextareaScrollView)?.decoration { decoration.apply(style) }
         else { view.layer?.cornerRadius = min(max(0, radius), max(0, min(view.bounds.width, view.bounds.height) / 2)) }
         view.alphaValue = CGFloat(Double(style["opacity"] ?? "1") ?? 1)
-        view.isHidden = style["display"] == "none" || view.superview is NativeFloatingPlaceholder
+        view.isHidden = style["display"] == "none" || style["visibility"] == "hidden" || view.superview is NativeFloatingPlaceholder
         (view as? FlippedView)?.animation.apply(style)
     }
 

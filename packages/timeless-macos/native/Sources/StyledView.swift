@@ -7,6 +7,9 @@ class FlippedView: NSView {
     private(set) var jsNode: JSValue?
     private var button = false
     private var pressed = false
+    private var pointerStart = NSPoint.zero
+    private var pointerDragged = false
+    private weak var pointerWindow: NSWindow?
     private var pointerFocus = false
     private var tracking: NSTrackingArea?
     var labelAction: (() -> Void)?
@@ -71,6 +74,13 @@ class FlippedView: NSView {
     }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
+        if jsNode?.forProperty("style")?.forProperty("pointer-events")?.toString() == "none" { return nil }
+        if jsNode?.forProperty("style")?.forProperty("display")?.toString() == "contents" {
+            guard !isHidden else { return nil }
+            // A contents container has no box, but its rendered children still receive input.
+            let local = convert(point, from: superview)
+            return subviews.reversed().lazy.compactMap { $0.hitTest(local) }.first
+        }
         let hit = super.hitTest(point)
         if labelAction != nil, let field = hit as? NSTextField, field.isEditable { return field }
         return (button || (clickable && hit is NSTextField)) && hit != nil ? self : hit
@@ -119,6 +129,22 @@ class FlippedView: NSView {
         }
     }
 
+    private func emitPointer(_ name: String, event: NSEvent) {
+        guard let content = (window ?? pointerWindow)?.contentView else { return }
+        let point = content.convert(event.locationInWindow, from: nil)
+        let hitPoint = content.superview?.convert(event.locationInWindow, from: nil) ?? event.locationInWindow
+        var hit = content.hitTest(hitPoint)
+        var target: JSValue?
+        while let view = hit {
+            target = (view as? FlippedView)?.jsNode ?? (view as? StyledTextField)?.nativeNode ?? (view as? NativeScrollView)?.jsNode
+            if target != nil { break }
+            hit = view.superview
+        }
+        emit(name, ["button": 0, "pointerId": 1, "isPrimary": true,
+                    "clientX": point.x, "clientY": content.isFlipped ? point.y : content.bounds.height - point.y,
+                    "target": target as Any? ?? NSNull()])
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard clickable else { super.mouseDown(with: event); return }
         guard !disabled else { return }
@@ -128,13 +154,19 @@ class FlippedView: NSView {
             setState("focus-visible", false)
             pointerFocus = false
             pressed = true
+            pointerWindow = window
+            pointerStart = event.locationInWindow
+            pointerDragged = false
             setState("active", true)
-            emit("pointerdown", ["button": 0])
+            emitPointer("pointerdown", event: event)
         }
     }
 
     override func mouseDragged(with event: NSEvent) {
-        if pressed { setState("active", bounds.contains(convert(event.locationInWindow, from: nil))) }
+        guard pressed else { return }
+        if hypot(event.locationInWindow.x - pointerStart.x, event.locationInWindow.y - pointerStart.y) >= 4 { pointerDragged = true }
+        setState("active", bounds.contains(convert(event.locationInWindow, from: nil)))
+        emitPointer("pointermove", event: event)
     }
 
     override func rightMouseDown(with event: NSEvent) {
@@ -149,13 +181,19 @@ class FlippedView: NSView {
             pressed = false
             setState("active", false)
             if !disabled {
-                emit("pointerup", ["button": 0])
-                if activate && !emit("click", ["button": 0]) { labelAction?() }
+                emitPointer("pointerup", event: event)
+                if activate && !pointerDragged && !emit("click", ["button": 0]) { labelAction?() }
             }
         }
     }
 
     override func keyDown(with event: NSEvent) {
+        if event.keyCode == 53 && pressed {
+            pressed = false
+            setState("active", false)
+            emit("pointercancel")
+            return
+        }
         if clickable && !disabled { setState("focus-visible", true) }
         let key = [UInt16(49): " ", 36: "Enter", 48: "Tab", 53: "Escape", 109: "F10", 115: "Home", 119: "End", 123: "ArrowLeft", 124: "ArrowRight", 125: "ArrowDown", 126: "ArrowUp"][event.keyCode] ?? event.characters ?? ""
         if emit("keydown", ["key": key, "shiftKey": event.modifierFlags.contains(.shift)]) { return }

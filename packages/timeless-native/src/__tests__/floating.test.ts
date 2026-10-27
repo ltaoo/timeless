@@ -105,6 +105,8 @@ describe("native floating surfaces", () => {
     const visible = ref(false);
     const mounted = vi.fn();
     const unmounted = vi.fn();
+    const enter = vi.fn();
+    const leave = vi.fn();
     const tooltip = Tooltip(
       {
         visible,
@@ -114,6 +116,8 @@ describe("native floating surfaces", () => {
           View({ onMounted: mounted, onUnmounted: unmounted }, ["Help text"]),
         ],
         onClose: () => visible.as(false),
+        onMouseEnter: enter,
+        onMouseLeave: leave,
       },
       [Button({}, ["Trigger"])],
     );
@@ -126,6 +130,12 @@ describe("native floating surfaces", () => {
     expect(dom.style["background-color"]).toBeUndefined();
     expect(popup.children[0].children[0].children[0].value).toBe("Help text");
     expect(mounted).toHaveBeenCalledOnce();
+    expect(dom.listeners.mouseenter).toBeUndefined();
+    expect(dom.listeners.mouseleave).toBeUndefined();
+    popup._dispatchNativeEvent("mouseenter", {});
+    popup._dispatchNativeEvent("mouseleave", {});
+    expect(enter).toHaveBeenCalledOnce();
+    expect(leave).toHaveBeenCalledOnce();
     visible.as(true);
     expect(popup.open).toBe(true);
     popup.listeners.dismiss();

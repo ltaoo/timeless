@@ -27,8 +27,6 @@ private final class FloatingOverlay: FlippedView {
     weak var owner: NativeFloatingLayer?
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)
-        if let tooltip = owner?.presented.last(where: { $0.kind == "tooltip" }),
-           hit === tooltip.surface || hit?.isDescendant(of: tooltip.surface) == true { return nil }
         return hit === self && owner?.presented.contains(where: { $0.modal }) != true ? nil : hit
     }
     override func viewDidMoveToWindow() {
@@ -119,7 +117,7 @@ final class NativeFloatingLayer {
                 if surface.open { requestDismiss(surface) }
             }
             var reference: CGRect?
-            if surface.kind != "modal" {
+            if surface.kind != "modal" && surface.kind != "fixed" {
                 if let anchor = anchor(for: surface), !anchor.isHiddenOrHasHiddenAncestor,
                    !anchor.visibleRect.isEmpty {
                     reference = anchor.convert(anchor.bounds, to: overlay)
@@ -138,14 +136,17 @@ final class NativeFloatingLayer {
                 surface.presented = true
                 overlay.addSubview(surface.surface)
                 surface.surface.isHidden = false
-                if surface.kind != "tooltip" {
+                if !["tooltip", "fixed"].contains(surface.kind) {
                     surface.surface.setAccessibilityModal(surface.modal)
                     focusables(in: surface.surface).first.map { root.window?.makeFirstResponder($0) }
                 }
             }
             let size = surface.surface.frame.size
             let origin: NSPoint
-            if let reference = reference {
+            if surface.kind == "fixed" {
+                let style = surface.js?.forProperty("style")?.toDictionary() as? [String: String] ?? [:]
+                origin = NSPoint(x: NativeViewRenderer.parsePx(style["left"]), y: NativeViewRenderer.parsePx(style["top"]))
+            } else if let reference = reference {
                 let offset = surface.js?.forProperty("offset")?.toDouble() ?? 8
                 let crossOffset = surface.js?.forProperty("crossOffset")?.toDouble() ?? 0
                 origin = Self.position(size: size, anchor: reference, viewport: overlay.bounds,
@@ -208,8 +209,8 @@ final class NativeFloatingLayer {
     func handle(_ event: NSEvent) -> NSEvent? {
         guard event.window === root?.window, let top = presented.last else { return event }
         if event.type == .keyDown {
-            if event.keyCode == 53 { dismiss(top); return nil }
-            let active = presented.last(where: { $0.kind != "tooltip" })
+            if event.keyCode == 53 && top.kind != "fixed" { dismiss(top); return nil }
+            let active = presented.last(where: { !["tooltip", "fixed"].contains($0.kind) })
             if event.keyCode == 48, let active = active {
                 let controls = focusables(in: active.surface)
                 guard !controls.isEmpty else { return nil }
@@ -236,7 +237,7 @@ final class NativeFloatingLayer {
             }
             return event
         }
-        for surface in presented.reversed() where surface.kind != "tooltip" {
+        for surface in presented.reversed() where !["tooltip", "fixed"].contains(surface.kind) {
             if surface.surface.frame.contains(point) { return event }
             if surface.modal { dismiss(surface); return nil }
             if let anchor = anchor(for: surface), anchor.convert(anchor.bounds, to: overlay).contains(point) { return event }
@@ -246,7 +247,7 @@ final class NativeFloatingLayer {
     }
 
     func scrollTarget(at point: NSPoint) -> NSScrollView? {
-        guard let surface = presented.reversed().first(where: { $0.kind != "tooltip" && $0.surface.frame.contains(point) }), !surface.modal else { return nil }
+        guard let surface = presented.reversed().first(where: { !["tooltip", "fixed"].contains($0.kind) && $0.surface.frame.contains(point) }), !surface.modal else { return nil }
         let hit = overlay.hitTest(point)
         guard !(hit is NSScrollView), hit?.enclosingScrollView == nil else { return nil }
         return anchor(for: surface)?.enclosingScrollView

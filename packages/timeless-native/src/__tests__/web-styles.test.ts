@@ -150,6 +150,42 @@ describe("shared Web CSS", () => {
     expect(dom.children[1].children[0].style["white-space"]).toBe("normal");
   });
 
+  it("reuses virtual-row cascades without mixing row state, inline indentation or themes", () => {
+    registerWebStyleSheet("test", compileWebStyles(`
+      .root { --ink: #123 }
+      .dark { --ink: #456 }
+      .row { color: var(--ink); height: 28px }
+      .row:hover { color: #f00 }
+      .row + .row { opacity: .5 }
+    `, "row-cache.css"));
+    const { dom } = buildAndRender(View({ class: "root" }, [
+      ...Array.from({ length: 4 }, () => View({ class: "row", style: { "padding-left": "18px" } }, [])),
+    ]));
+    const [first, second, third, fourth] = dom.children;
+    expect(first.style.opacity).toBeUndefined();
+    expect(second.style.opacity).toBe(".5");
+    expect(third.style).toEqual(second.style);
+    expect(third._cssVariables).toBe(second._cssVariables);
+    expect(third.style).not.toBe(second.style);
+    second._setStyleState("hover", true);
+    expect(second.style.color).toBe("#ff0000ff");
+    expect(third.style.color).toBe("#112233ff");
+    third._setStyleState("hover", true);
+    expect(third.style.color).toBe("#ff0000ff");
+    second._setStyleState("hover", false);
+    fourth._setStyleState("hover", true);
+    fourth._setStyleState("hover", false);
+    expect(fourth.style.color).toBe("#112233ff");
+    third._setStyleState("hover", false);
+    const view = View({ class: "row", style: { "padding-left": "36px" } }, []);
+    const { dom: deep } = buildAndRender(view);
+    deep.parentNode = dom;
+    expect(computeWebStyle(deep, {}, {}, { "padding-left": "36px" })?.["padding-left"]).toBe("36px");
+    dom.attrs.class = "root dark";
+    computeWebStyle(dom, {}, {}, {});
+    expect(computeWebStyle(first, {}, {}, { "padding-left": "18px" })?.color).toBe("#445566ff");
+  });
+
   it("coalesces event-driven style changes without recalculating unrelated siblings", () => {
     registerWebStyleSheet("test", compileWebStyles(".selected { color: #123 }", "event.css"));
     const selected = ref("");

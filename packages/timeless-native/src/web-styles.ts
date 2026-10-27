@@ -36,6 +36,7 @@ type Node = {
   parentNode?: Node;
   style: Record<string, string>;
   _cssVariables?: Record<string, string>;
+  _styleChildrenDirty?: boolean;
   _nativeStyle?: {
     inline: Record<string, string>;
     defaults: Record<string, string>;
@@ -62,6 +63,8 @@ type ComputedStyle = {
   result: Record<string, string>;
 };
 const computed_styles = new WeakMap<Node, ComputedStyle>();
+let shared_styles = new WeakMap<object, Map<string, ComputedStyle>>();
+const root_style_scope = {};
 function equal_values(
   left: Record<string, string>,
   right: Record<string, string>,
@@ -78,6 +81,7 @@ export function onWebStylesChange(callback: () => void) {
 }
 export function registerWebStyleSheet(id: string, sheet: WebStyleSheet) {
   sheets.set(id, sheet);
+  shared_styles = new WeakMap();
   registry.indexed = new Map();
   registry.properties = {};
   registry.keyframes = {};
@@ -116,7 +120,12 @@ export function registerWebStyleSheet(id: string, sheet: WebStyleSheet) {
 }
 
 type ScopeStep = { kind: "parent" } | { kind: "ancestors"; filters: Token[] };
-type Dependency = { filters: Token[]; path: ScopeStep[]; target: Token[] };
+type Dependency = {
+  filters: Token[];
+  path: ScopeStep[];
+  target: Token[];
+  descendants: boolean;
+};
 
 function static_token(token: Token): boolean {
   if (["class", "id", "tag", "attribute", "universal"].includes(token.type))
@@ -133,6 +142,7 @@ function index_dependencies(
   target: Token[],
   path: ScopeStep[] = [],
   inherited: Token[] = [],
+  descendants = false,
 ) {
   const compounds: Token[][] = [[]];
   const relations: string[] = [];
@@ -160,7 +170,16 @@ function index_dependencies(
       steps = next_path,
     ) => {
       const entries = registry.dependencies[type].get(name) ?? [];
-      entries.push({ filters: owner, path: steps, target });
+      entries.push({
+        filters: owner,
+        path: steps,
+        target,
+        descendants:
+          descendants ||
+          type === "structure" ||
+          index < compounds.length - 1 ||
+          steps.length > 0,
+      });
       registry.dependencies[type].set(name, entries);
     };
     for (const token of compound) {
@@ -193,7 +212,13 @@ function index_dependencies(
           index_dependencies(nested, target, steps);
       } else if (token.nodes?.length) {
         for (const nested of token.nodes)
-          index_dependencies(nested, target, next_path, outer_filters);
+          index_dependencies(
+            nested,
+            target,
+            next_path,
+            outer_filters,
+            descendants || index < compounds.length - 1,
+          );
       } else if (
         [":empty", ":first-child", ":last-child", ":only-child"].includes(
           token.value,
@@ -242,14 +267,16 @@ export function webStyleInvalidationTargets(
   const targets = new Set<Node>();
   const matches = (current: Node, filters: Token[]) =>
     filters.every((token) => tokenMatches(current, token));
-  const visit = (current: Node, target: Token[]) => {
+  const visit = (current: Node, target: Token[], descend: boolean) => {
     if (
       matches(current, target) ||
       (current === node && matches(previous, target))
     )
       targets.add(current);
+    if (!descend) return;
     if (current.style.display !== "none" || current === node)
-      for (const child of current.children ?? []) visit(child, target);
+      for (const child of current.children ?? []) visit(child, target, true);
+    else current._styleChildrenDirty = true;
   };
   for (const entry of entries) {
     if (!matches(node, entry.filters) && !matches(previous, entry.filters))
@@ -269,7 +296,7 @@ export function webStyleInvalidationTargets(
       }
       scopes = next;
     }
-    for (const scope of scopes) visit(scope, entry.target);
+    for (const scope of scopes) visit(scope, entry.target, entry.descendants);
   }
   return [...targets];
 }
@@ -312,11 +339,23 @@ const table_tags: Record<string, string> = {
   "table-cell": "td",
   "table-caption": "caption",
 };
+const class_tokens = new WeakMap<
+  Node,
+  { source: string; values: Set<string> }
+>();
+function nodeClasses(node: Node): Set<string> {
+  const source = node.attrs?.class ?? "";
+  let cached = class_tokens.get(node);
+  if (!cached || cached.source !== source) {
+    cached = { source, values: new Set(source.split(/\s+/)) };
+    class_tokens.set(node, cached);
+  }
+  return cached.values;
+}
 function tokenMatches(node: Node, token: Token, scope?: Node): boolean {
   const attrs = node.attrs ?? {};
-  const classes = (attrs.class ?? "").split(/\s+/);
   if (token.type === "universal") return true;
-  if (token.type === "class") return classes.includes(token.value);
+  if (token.type === "class") return nodeClasses(node).has(token.value);
   if (token.type === "id") return attrs.id === token.value;
   if (token.type === "tag")
     return (
@@ -531,7 +570,7 @@ export function computeWebStyle(
   if (
     !["text", "fragment", "show", "for", "lazy-view"].includes(node.type ?? "")
   ) {
-    const keys = new Set(["", ...(node.attrs?.class ?? "").split(/\s+/)]);
+    const keys = new Set(["", ...nodeClasses(node)]);
     for (const key of keys)
       for (const { rule, order } of (registry.indexed.get(key) ?? []) as {
         rule: Rule;
@@ -540,10 +579,7 @@ export function computeWebStyle(
         if (
           !rule.media.every((media) => {
             if (media.includes("prefers-color-scheme"))
-              return (
-                media.includes("dark") ===
-                (root.attrs?.class ?? "").split(/\s+/).includes("dark")
-              );
+              return media.includes("dark") === nodeClasses(root).has("dark");
             const min = media.match(/min-width:\s*([\d.]+)(px|rem)/),
               max = media.match(/max-width:\s*([\d.]+)(px|rem)/);
             return (
@@ -580,6 +616,20 @@ export function computeWebStyle(
   ) {
     node._cssVariables = cached.variables;
     return cached.result;
+  }
+  // Virtual rows with the same cascade reuse resolved values after selector matching.
+  const scope = parent_variables ?? root_style_scope;
+  let variants = shared_styles.get(scope);
+  if (!variants) shared_styles.set(scope, variants = new Map());
+  const style_key = JSON.stringify([
+    node.type, matching.map(({ order }) => order), context, inherited, defaults, inline,
+  ]);
+  const shared = variants.get(style_key);
+  if (shared) {
+    const resolved = { ...shared, result: { ...shared.result } };
+    node._cssVariables = resolved.variables;
+    computed_styles.set(node, resolved);
+    return resolved.result;
   }
   const variables: Record<string, string> = {};
   for (const [key, value] of Object.entries(parent_variables ?? {}))
@@ -692,7 +742,7 @@ export function computeWebStyle(
     result.display = "contents";
   for (const key of Object.keys(result))
     if (key.startsWith("--")) delete result[key];
-  computed_styles.set(node, {
+  const resolved_style: ComputedStyle = {
     index: registry.indexed,
     matching,
     inherited: { ...inherited },
@@ -703,6 +753,9 @@ export function computeWebStyle(
     width: context.width,
     height: context.height,
     result,
-  });
+  };
+  computed_styles.set(node, resolved_style);
+  if (variants.size >= 256) variants.clear();
+  variants.set(style_key, resolved_style);
   return result;
 }

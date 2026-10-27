@@ -10,6 +10,7 @@ import {
 } from "@timeless/timeless";
 import {
   batchNativeStyles,
+  detachNativeStyles,
   refreshNativeStyles,
   requestNativeLayout,
 } from "../stylesheet";
@@ -32,8 +33,10 @@ export function NativeListViewV2(props: {
       item: Ref<Record<string, unknown>>;
       index: Ref<number>;
       timer: ReturnType<typeof setTimeout>;
+      reuse_key: unknown;
     }
   >();
+  const pool: NonNullable<ReturnType<typeof rows.get>>[] = [];
   const cleanups: (() => void)[] = [];
   const read = (value: any) => (isRef(value) ? value.value : value);
   function readNumber(value: unknown) {
@@ -47,21 +50,33 @@ export function NativeListViewV2(props: {
   let destroyed = false;
   let reachedBottom = false;
 
-  function release(index: number) {
-    const row = rows.get(index);
-    if (!row) return;
+  function dispose(row: NonNullable<ReturnType<typeof rows.get>>) {
     clearTimeout(row.timer);
     row.child.beforeUnmounted?.();
     destroyElement(row.child);
     row.item.destroy();
     row.index.destroy();
+    detachNativeStyles(row.dom);
+  }
+
+  function release(index: number, recycle = true) {
+    const row = rows.get(index);
+    if (!row) return false;
     node.children = node.children.filter((child: any) => child !== row.dom);
-    row.dom.parentNode = null;
     rows.delete(index);
+    if (recycle && element.config.recycle && !destroyed) {
+      pool.push(row);
+      if (pool.length > 6) dispose(pool.shift()!);
+      return true;
+    }
+    dispose(row);
+    return false;
   }
 
   function sync() {
     if (destroyed) return;
+    [...rows.keys()].forEach((index) => release(index, false));
+    pool.splice(0).forEach(dispose);
     const source = read(element.source);
     element.model.setItems(Array.isArray(source) ? source : []);
     element.model.setLayout(
@@ -90,6 +105,18 @@ export function NativeListViewV2(props: {
         return null;
       if (rows.has(index)) return rows.get(index)!.child.$elm.get$elm();
       return batchNativeStyles(() => {
+        const reuse_key = element.config.recycle?.(element.model.items[index], index);
+        const pooled = element.config.recycle ? pool.findIndex((row) => row.reuse_key === reuse_key) : -1;
+        if (pooled >= 0) {
+          const row = pool.splice(pooled, 1)[0]!;
+          rows.set(index, row);
+          node.children.push(row.dom);
+          row.index.as(index);
+          row.item.as(element.model.items[index]);
+          row.child.$elm.setAttribute("data-index", String(index));
+          refreshNativeStyles(row.dom, false);
+          return row.dom;
+        }
         const item = ref(element.model.items[index]);
         const position = ref(index);
         const child = View(
@@ -106,7 +133,7 @@ export function NativeListViewV2(props: {
           () => child.onMounted?.({ target: child.$elm }),
           0,
         );
-        rows.set(index, { child, dom, item, index: position, timer });
+        rows.set(index, { child, dom, item, index: position, timer, reuse_key });
         return dom;
       });
     },
@@ -175,7 +202,8 @@ export function NativeListViewV2(props: {
       if (destroyed) return;
       destroyed = true;
       cleanups.splice(0).forEach((cleanup) => cleanup());
-      [...rows.keys()].forEach(release);
+      [...rows.keys()].forEach((index) => release(index));
+      pool.splice(0).forEach(dispose);
       node.listeners = {};
     },
   };

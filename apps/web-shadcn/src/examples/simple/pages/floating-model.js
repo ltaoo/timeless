@@ -5,8 +5,10 @@ export function FloatingPageModel() {
   const popoverOpen = ref(false);
   const drawerOpen = ref(false);
   const hovered = ref(false);
+  const contentHovered = ref(false);
   const focused = ref(false);
   const tooltipVisible = ref(false);
+  let tooltipCloseTimer;
   const name = new vm.InputCore({ defaultValue: "Timeless" });
   const error = ref("");
   const result = ref("尚未保存。页面切换保留输入并关闭浮层。");
@@ -54,11 +56,23 @@ export function FloatingPageModel() {
     ],
   });
   function closeTooltip() {
+    clearTimeout(tooltipCloseTimer);
+    hovered.as(false);
+    contentHovered.as(false);
+    focused.as(false);
     tooltipVisible.as(false);
   }
   function setTooltipState(source, value) {
-    (source === "hover" ? hovered : focused).as(value);
-    tooltipVisible.as(hovered.value || focused.value);
+    clearTimeout(tooltipCloseTimer);
+    const state =
+      source === "hover" ? hovered : source === "content" ? contentHovered : focused;
+    state.as(value);
+    if (hovered.value || contentHovered.value || focused.value) {
+      tooltipVisible.as(true);
+    } else {
+      // Allow the pointer to cross the gap between the trigger and tooltip.
+      tooltipCloseTimer = setTimeout(closeTooltip, 150);
+    }
   }
   return {
     modalOpen,
@@ -116,8 +130,6 @@ export function FloatingPageModel() {
       drawerOpen.as(false);
       dropdown.hide();
       contextMenu.hide({ reason: "route change" });
-      hovered.as(false);
-      focused.as(false);
       closeTooltip();
     },
   };

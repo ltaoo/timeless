@@ -5,6 +5,7 @@ import {
   isElement,
 } from "@timeless/timeless";
 import {
+  detachNativeStyles,
   refreshNativeStyles,
   invalidateNativeStyles,
   requestNativeLayout,
@@ -86,6 +87,7 @@ export function HostElement(props: {
 }): { methods: BoxMethods } {
   let $elm = props.$elm;
 
+  const event_listeners = new Map<string, { base: any; handlers: Set<(event: any) => void> }>();
   let child_host_nodes: any[] = [];
   let child_nodes: any[] = [];
   let child_elements: (TimelessElement | null)[] = [];
@@ -206,7 +208,18 @@ export function HostElement(props: {
       if (!$elm) {
         return;
       }
-      $elm.listeners[type] = handler;
+      let group = event_listeners.get(type);
+      if (!group) {
+        group = { base: $elm.listeners[type], handlers: new Set() };
+        event_listeners.set(type, group);
+        const current = group;
+        $elm.listeners[type] = (event: any) => {
+          current.base?.(event);
+          for (const listener of [...current.handlers]) listener(event);
+        };
+      }
+      group.handlers.add(handler);
+      return () => methods.removeEventListener(type, handler);
     },
     removeEventListener(
       type: string,
@@ -216,7 +229,14 @@ export function HostElement(props: {
       if (!$elm) {
         return;
       }
-      delete $elm.listeners[type];
+      const group = event_listeners.get(type);
+      if (!group) return;
+      group.handlers.delete(handler);
+      if (!group.handlers.size) {
+        if (group.base) $elm.listeners[type] = group.base;
+        else delete $elm.listeners[type];
+        event_listeners.delete(type);
+      }
     },
     setupEventListener(events: any) {
       if (!events || !$elm) {
@@ -458,7 +478,7 @@ export function HostElement(props: {
         for (const $child of child_host_nodes) {
           const idx = $elm.children.indexOf($child);
           if (idx !== -1) {
-            $child.parentNode = null;
+            detachNativeStyles($child);
             $elm.children.splice(idx, 1);
           }
         }
@@ -511,7 +531,7 @@ export function HostElement(props: {
       for (const child of removed) {
         const index = $elm?.children?.indexOf(child) ?? -1;
         if (index !== -1) $elm.children.splice(index, 1);
-        if (child) child.parentNode = null;
+        if (child) detachNativeStyles(child);
       }
       if ($elm) invalidateNativeStyles($elm, "structure", ["children"]);
       requestNativeLayout();
@@ -570,7 +590,7 @@ export function HostElement(props: {
         if (!cached) mounted.push(element);
       }
       for (const dom of child_host_nodes) {
-        if (dom && !next_hosts.includes(dom)) dom.parentNode = null;
+        if (dom && !next_hosts.includes(dom)) detachNativeStyles(dom);
       }
       child_elements = next_elements;
       child_nodes = next_nodes;
