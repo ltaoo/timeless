@@ -33,7 +33,7 @@ export function DOMScrollView(props: {
       // $elm.style.cssText = "overflow-y: auto; max-height: 100%;";
       Object.assign(props.elm.state.style, {
         "overflow-y": "auto",
-        "max-height": "100%",
+        "max-height": props.elm.state.style["max-height"] ?? props.elm.state.style.maxHeight ?? "100%",
       });
 
       box$.methods.set$elm($elm);
