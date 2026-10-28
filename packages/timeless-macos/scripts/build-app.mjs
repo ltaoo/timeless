@@ -23,6 +23,7 @@ const { values } = parseArgs({
     "runtime-config": { type: "string" },
     icon: { type: "string" },
     entitlements: { type: "string" },
+    "rpc-library": { type: "string" },
   },
 });
 if (process.platform !== "darwin")
@@ -40,7 +41,13 @@ if (!/^[a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+$/.test(values.identifier))
   throw Error("Invalid bundle identifier");
 if (!["debug", "release"].includes(values.configuration))
   throw Error("configuration must be debug or release");
-for (const key of ["plist", "runtime-config", "icon", "entitlements"]) {
+for (const key of [
+  "plist",
+  "runtime-config",
+  "icon",
+  "entitlements",
+  "rpc-library",
+]) {
   if (
     values[key] &&
     (!existsSync(values[key]) || !statSync(values[key]).isFile())
@@ -84,6 +91,19 @@ try {
     resolve(contents, "MacOS/TimelessMacOS"),
   );
   copyFileSync(bundle, resolve(resources, "app.js"));
+  if (values["rpc-library"]) {
+    const frameworks = resolve(contents, "Frameworks");
+    mkdirSync(frameworks);
+    const library = resolve(frameworks, "libtimeless_rpc.dylib");
+    copyFileSync(values["rpc-library"], library);
+    run("/usr/bin/codesign", [
+      "--force",
+      "--sign",
+      "-",
+      "--timestamp=none",
+      library,
+    ]);
+  }
   if (values["runtime-config"])
     copyFileSync(values["runtime-config"], resolve(resources, "tm.json"));
   if (values.icon)

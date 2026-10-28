@@ -48,3 +48,21 @@ TIMELESS_MACOS_TEST_BUNDLE="$PWD/apps/web-shadcn/dist/macos/app.js" \
 `HttpClientCore` / `SocketClientCore` 的原生适配。原生运行时自动注册桥接，
 HTTP 和 WebSocket 在 HMR 或运行时销毁时统一清理。
 用法和验证命令见 [provider-macos](../provider-macos/README.md)。
+
+## 本地 RPC 库
+
+打包时可加 `--rpc-library <dylib路径>`，将业务动态库复制到
+`Contents/Frameworks/libtimeless_rpc.dylib` 并签名。库需要提供 C ABI：
+
+```c
+char *timeless_rpc_call(const char *request_json);
+void timeless_rpc_free(char *response_json);
+```
+
+宿主注入 `__nativeBridge_rpc(request_json, (response_json, error) => {})`。
+业务调用在后台串行队列运行，回调在 JSContext 主线程执行；成功时 `error` 为 `null`，
+加载失败或无有效 UTF-8 结果时返回错误字符串。请求和响应均为 NUL 结尾的 UTF-8，
+请求指针仅在调用期间有效；响应由库分配，宿主复制后调用库的释放函数。
+关闭或 HMR 时丢弃在途回调，已执行的原生函数继续完成，动态库保留到进程退出。
+
+可运行的 Go / Swift / Rust 示例、Promise 封装和 JSON 协议见 [小讯本地 RPC 示例](../../apps/xiaoxunrss/README.md#本地-rpc-示例go--swift--rustmacos)。

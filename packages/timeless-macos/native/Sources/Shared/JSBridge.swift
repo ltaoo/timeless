@@ -68,6 +68,7 @@ class JSBridge {
 
     private let ctx: JSContext
     private var provider: MacOSProviderBridge?
+    private var rpc: NativeRPCBridge?
     private(set) var runtimeErrors: [String] = []
 
     /// File path for dev mode; nil = load from app bundle (production).
@@ -91,7 +92,7 @@ class JSBridge {
     // JavaScript Numbers cannot round-trip random 64-bit timer IDs for cancellation.
     private var timerId = 0
 
-    init(devScriptPath: String? = nil, windowContext: [String: Any]? = nil, windowManager: ApplicationWindowManager? = nil) {
+    init(devScriptPath: String? = nil, windowContext: [String: Any]? = nil, windowManager: ApplicationWindowManager? = nil, rpcLibraryPath: String? = nil) {
         self.devScriptPath = devScriptPath
         ctx = JSContext()!
         setupContext()
@@ -107,6 +108,7 @@ class JSBridge {
             ctx.setObject(request, forKeyedSubscript: "__nativeBridge_window" as NSString)
         }
         provider = MacOSProviderBridge(context: ctx)
+        rpc = NativeRPCBridge(context: ctx, libraryPath: rpcLibraryPath)
     }
 
     /// Evaluate the app script. Call `onRender` before this to capture the initial tree.
@@ -122,6 +124,7 @@ class JSBridge {
     func reload() {
         guard let devPath = devScriptPath else { return }
         provider?.reset()
+        rpc?.reset()
         let refCount = ctx.evaluateScript("Object.keys(globalThis.__native_hmr.data.__hmr_refs).length")?.toInt32() ?? 0
         print("[HMR] Clearing timers, \(refCount) refs preserved")
         clearAllTimers()
@@ -137,6 +140,7 @@ class JSBridge {
     func disposeApplication() {
         ctx.evaluateScript("globalThis.__timelessDispose?.()")
         provider?.reset()
+        rpc?.reset()
         clearAllTimers()
         onRender = nil
         onRelayout = nil
@@ -145,6 +149,7 @@ class JSBridge {
 
     deinit {
         provider?.reset()
+        rpc?.reset()
         clearAllTimers()
     }
 
