@@ -1,5 +1,6 @@
 import { parse_html } from "./html";
 import { create_text_range, highlight_text } from "./text-range";
+import { browserWindowHost } from "./windows";
 
 import { setPlatform, type Platform } from "@timeless/timeless";
 
@@ -216,6 +217,7 @@ function getDocumentElement(element?: unknown): unknown {
 }
 
 export const platform = setPlatform<Platform>({
+  ...(isBrowser() ? { windows: browserWindowHost() } : {}),
   parseHTML: parse_html,
   createTextRange: create_text_range,
   highlightText: highlight_text,

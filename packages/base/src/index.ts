@@ -11,3 +11,4 @@ export * from "./throttle";
 export * from "./debounce";
 
 export * from "./host";
+export * from "./window";

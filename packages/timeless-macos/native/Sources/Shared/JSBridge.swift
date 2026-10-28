@@ -91,7 +91,7 @@ class JSBridge {
     // JavaScript Numbers cannot round-trip random 64-bit timer IDs for cancellation.
     private var timerId = 0
 
-    init(devScriptPath: String? = nil) {
+    init(devScriptPath: String? = nil, windowContext: [String: Any]? = nil, windowManager: ApplicationWindowManager? = nil) {
         self.devScriptPath = devScriptPath
         ctx = JSContext()!
         setupContext()
@@ -99,6 +99,13 @@ class JSBridge {
         setupRenderBridge()
         setupRelayoutBridge()
         setupAppearanceBridge()
+        if let windowContext = windowContext, let manager = windowManager {
+            ctx.setObject(windowContext, forKeyedSubscript: "__timelessWindow" as NSString)
+            let request: @convention(block) (String, String) -> String = { [weak manager] action, json in
+                manager?.request(action, json) ?? "{\"error\":\"Window manager has been released\"}"
+            }
+            ctx.setObject(request, forKeyedSubscript: "__nativeBridge_window" as NSString)
+        }
         provider = MacOSProviderBridge(context: ctx)
     }
 
@@ -119,6 +126,21 @@ class JSBridge {
         print("[HMR] Clearing timers, \(refCount) refs preserved")
         clearAllTimers()
         loadScriptFromFile(devPath, label: "app (hmr)")
+    }
+
+    func windowClosed(_ id: String) {
+        if let callback = ctx.objectForKeyedSubscript("__timelessWindowClosed"), !callback.isUndefined {
+            callback.call(withArguments: [id])
+        }
+    }
+
+    func disposeApplication() {
+        ctx.evaluateScript("globalThis.__timelessDispose?.()")
+        provider?.reset()
+        clearAllTimers()
+        onRender = nil
+        onRelayout = nil
+        rootElmJSValue = nil
     }
 
     deinit {
@@ -169,7 +191,9 @@ class JSBridge {
 
     private func setupContext() {
         ctx.exceptionHandler = { [weak self] _, exception in
-            self?.runtimeErrors.append(exception?.toString() ?? "Unknown JavaScript exception")
+            let message = exception?.toString() ?? "Unknown JavaScript exception"
+            let stack = exception?.isObject == true ? exception?.forProperty("stack")?.toString() ?? "" : ""
+            self?.runtimeErrors.append("\(message)\n\(stack)")
         }
         // Provide console.log/error/warn
         let consoleLog: @convention(block) (String) -> Void = { msg in

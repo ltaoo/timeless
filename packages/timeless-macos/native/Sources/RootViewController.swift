@@ -18,14 +18,24 @@ class RootViewController: NSViewController {
     private var pollTimer: Timer?
     private var lastModifiedDate: Date?
 
-    init(devScriptPath: String? = nil) {
-        bridge = JSBridge(devScriptPath: devScriptPath)
+    init(devScriptPath: String? = nil, windowContext: [String: Any]? = nil, windowManager: ApplicationWindowManager? = nil) {
+        bridge = JSBridge(devScriptPath: devScriptPath, windowContext: windowContext, windowManager: windowManager)
         renderer = NativeViewRenderer(bridge: bridge)
         super.init(nibName: nil, bundle: nil)
     }
 
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    var isApplicationReady: Bool { rootNode != nil && bridge.runtimeErrors.isEmpty }
+    var applicationErrors: [String] { bridge.runtimeErrors }
+    func windowClosed(_ id: String) { bridge.windowClosed(id) }
+    func disposeApplication() {
+        pollTimer?.invalidate()
+        pollTimer = nil
+        bridge.disposeApplication()
+        rootNode = nil
     }
 
     override func loadView() {

@@ -72,6 +72,7 @@ export const globals = {
   createContext: "readonly",
   createListViewV2Model: "readonly",
   createTableV2Model: "readonly",
+  createWindowApplication: "readonly",
   debounce: "readonly",
   defineModel: "readonly",
   derive: "readonly",

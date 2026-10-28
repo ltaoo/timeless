@@ -7005,8 +7005,53 @@ declare module "packages/base/src/host" {
         body: HTMLNode;
     };
 }
+declare module "packages/base/src/window" {
+    export type WindowJSON = null | boolean | number | string | WindowJSON[] | {
+        [key: string]: WindowJSON;
+    };
+    export interface WindowTemplate {
+        label: string;
+        create?: boolean;
+        title?: string;
+        width?: number;
+        height?: number;
+        minWidth?: number;
+        minHeight?: number;
+        resizable?: boolean;
+    }
+    export interface WindowContext {
+        id: string;
+        template: string;
+        params: Record<string, WindowJSON>;
+    }
+    export interface CreateWindowOptions {
+        id: string;
+        template: string;
+        params?: Record<string, WindowJSON>;
+        title?: string;
+        width?: number;
+        height?: number;
+    }
+    export interface HostWindowOptions extends CreateWindowOptions {
+        params: Record<string, WindowJSON>;
+        width: number;
+        height: number;
+        minWidth: number;
+        minHeight: number;
+        resizable: boolean;
+    }
+    export interface WindowHost {
+        currentWindow: WindowContext;
+        get(id: string): WindowContext | null;
+        show(options: HostWindowOptions): void | Promise<void>;
+        focus(id: string): void | Promise<void>;
+        close(id: string): void | Promise<void>;
+        onClosed(handler: (id: string) => void): () => void;
+    }
+}
 declare module "packages/base/src/platform" {
     import type { ParsedHTML, TextRange, TextRangeOptions, TextHighlight, TextHighlightOptions } from "packages/base/src/host";
+    import type { WindowHost } from "packages/base/src/window";
     export interface Rect {
         x: number;
         y: number;
@@ -7023,6 +7068,7 @@ declare module "packages/base/src/platform" {
     }
     export type Strategy = "absolute" | "fixed";
     export interface Platform {
+        windows?: WindowHost;
         /** Optional host extensions. Consumers must check availability on other renderers. */
         parseHTML?(html: string): ParsedHTML;
         createTextRange?(target: unknown, start: number, end: number, options?: TextRangeOptions): TextRange;
@@ -7108,6 +7154,7 @@ declare module "packages/base/src/index" {
     export * from "packages/base/src/throttle";
     export * from "packages/base/src/debounce";
     export * from "packages/base/src/host";
+    export * from "packages/base/src/window";
 }
 declare module "packages/reactive/src/disposal" {
     /**
@@ -12216,6 +12263,25 @@ declare module "packages/primitive/src/hmr/state" {
         data: Record<string, any>;
     } | undefined | null, refs: Record<string, any>): void;
 }
+declare module "packages/primitive/src/window-application" {
+    import type { CreateWindowOptions, WindowContext, WindowTemplate } from "packages/base/src/index";
+    export type { CreateWindowOptions, HostWindowOptions, WindowContext, WindowTemplate, WindowHost, WindowJSON, } from "packages/base/src/index";
+    export interface AppWindow {
+        readonly id: string;
+        show(): Promise<void>;
+        focus(): Promise<void>;
+        close(): Promise<void>;
+        onClosed(handler: () => void): () => void;
+    }
+    export function createWindowApplication(config?: {
+        windows?: WindowTemplate[];
+    }): {
+        currentWindow: WindowContext;
+        createWindow: (options: CreateWindowOptions) => AppWindow;
+        getWindow(id: string): AppWindow | null;
+        destroy(): void;
+    };
+}
 declare module "packages/primitive/src/index" {
     export * from "packages/primitive/src/reactive/for";
     export * from "packages/primitive/src/reactive/show";
@@ -12298,6 +12364,7 @@ declare module "packages/primitive/src/index" {
     export { hmrState, hmrRestore } from "packages/primitive/src/hmr/state";
     export { Logger, Result, base, debounce, mitt, throttle, } from "packages/base/src/index";
     export type { Handler, Platform, MutableRecord2, MutableRecord, Unpacked, UnpackedResult, } from "packages/base/src/index";
+    export * from "packages/primitive/src/window-application";
 }
 declare module "packages/lite/src/index" {
     export * from "packages/reactive/src/index";
@@ -33879,6 +33946,7 @@ declare const computed: typeof import("@timeless/timeless").computed;
 declare const createContext: typeof import("@timeless/timeless").createContext;
 declare const createListViewV2Model: typeof import("@timeless/timeless").createListViewV2Model;
 declare const createTableV2Model: typeof import("@timeless/timeless").createTableV2Model;
+declare const createWindowApplication: typeof import("@timeless/timeless").createWindowApplication;
 declare const debounce: typeof import("@timeless/timeless").debounce;
 declare const defineModel: typeof import("@timeless/timeless").defineModel;
 declare const derive: typeof import("@timeless/timeless").derive;

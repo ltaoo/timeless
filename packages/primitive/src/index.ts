@@ -94,6 +94,7 @@ export * from "./util/listener";
 export * from "./vnode/view";
 export { setPlatform } from "./platform";
 export { getPlatform } from "./platform";
+export * from "./window-application";
 
 export { patch } from "./hmr/patch";
 export type { PatchOptions } from "./hmr/patch";

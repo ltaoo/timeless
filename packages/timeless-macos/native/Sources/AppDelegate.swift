@@ -1,7 +1,7 @@
 import Cocoa
 
 class AppDelegate: NSObject, NSApplicationDelegate {
-    var window: NSWindow?
+    var windowManager: ApplicationWindowManager?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         setupMainMenu()
@@ -12,23 +12,14 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             print("[Dev] Running in dev mode with HMR")
         }
 
-        let rootVC = RootViewController(devScriptPath: devScriptPath)
-        let config = AppConfiguration.load()
-        var style: NSWindow.StyleMask = [.titled, .closable, .miniaturizable]
-        if config.resizable { style.insert(.resizable) }
+        let manager = ApplicationWindowManager(devScriptPath: devScriptPath)
+        windowManager = manager
+        do { try manager.start() }
+        catch {
+            NSLog("Failed to open application window: %@", error.localizedDescription)
+            NSApplication.shared.terminate(nil)
+        }
 
-        window = NSWindow(
-            contentRect: NSRect(x: 0, y: 0, width: config.width, height: config.height),
-            styleMask: style,
-            backing: .buffered,
-            defer: false
-        )
-        let name = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? "Timeless macOS"
-        window?.title = devScriptPath != nil ? "\(name) [DEV]" : name
-        window?.contentMinSize = NSSize(width: config.minWidth, height: config.minHeight)
-        window?.contentViewController = rootVC
-        window?.center()
-        window?.makeKeyAndOrderFront(nil)
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

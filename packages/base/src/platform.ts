@@ -5,6 +5,7 @@ import type {
   TextHighlight,
   TextHighlightOptions,
 } from "./host";
+import type { WindowHost } from "./window";
 
 export interface Rect {
   x: number;
@@ -26,6 +27,7 @@ export interface ElementRects {
 export type Strategy = "absolute" | "fixed";
 
 export interface Platform {
+  windows?: WindowHost;
   /** Optional host extensions. Consumers must check availability on other renderers. */
   parseHTML?(html: string): ParsedHTML;
   createTextRange?(

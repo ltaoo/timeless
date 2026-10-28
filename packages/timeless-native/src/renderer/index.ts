@@ -1,4 +1,5 @@
 import { addNativeEventListener } from "../events";
+import { nativeWindowHost } from "../windows";
 import { type TimelessElement, isElement, patch, getPlatform, setPlatform } from "@timeless/timeless";
 import {
   batchNativeStyles,
@@ -353,4 +354,4 @@ export function render(elm: TimelessElement) {
   return;
 }
 
-setPlatform({ ...getPlatform(), addEventListener: addNativeEventListener, patchBodyStyle() {} });
+setPlatform({ ...getPlatform(), windows: nativeWindowHost(), addEventListener: addNativeEventListener, patchBodyStyle() {} });

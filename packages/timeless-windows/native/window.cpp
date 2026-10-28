@@ -136,7 +136,75 @@ int weight(const Node &node) {
              : static_cast<int>(node.number("font-weight", 400));
 }
 
+struct WindowSettings {
+  std::string id = "main", template_name = "main", title = "Timeless Windows", params = "{}";
+  int width = 800, height = 560, min_width = 400, min_height = 300;
+  bool resizable = true, create = true;
+  std::string context() const {
+    return "{\"id\":\"" + id + "\",\"template\":\"" + template_name + "\",\"params\":" + params + "}";
+  }
+};
+
+std::string property_string(JSContext *context, JSValueConst object, const char *key, const std::string &fallback) {
+  timeless::Value value(context, JS_GetPropertyStr(context, object, key));
+  if (JS_IsUndefined(value.get())) return fallback;
+  if (!JS_IsString(value.get())) throw std::runtime_error(std::string("Invalid window ") + key);
+  return timeless::string(context, value.get());
+}
+WindowSettings read_settings(JSContext *context, JSValueConst object, WindowSettings result) {
+  result.id = property_string(context, object, "id", result.id);
+  result.template_name = property_string(context, object, "template", result.template_name);
+  result.title = property_string(context, object, "title", result.title);
+  if (result.id.empty() || result.id.size() > 128 || !std::isalnum(static_cast<unsigned char>(result.id[0])) ||
+      result.id.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != std::string::npos)
+    throw std::runtime_error("Invalid window id");
+  for (auto [key, target] : {std::pair{"width", &result.width}, {"height", &result.height}, {"minWidth", &result.min_width}, {"minHeight", &result.min_height}}) {
+    timeless::Value value(context, JS_GetPropertyStr(context, object, key));
+    if (JS_IsUndefined(value.get())) continue;
+    double number = 0;
+    if (!JS_IsNumber(value.get()) || JS_ToFloat64(context, &number, value.get()) < 0 || !std::isfinite(number) || std::floor(number) != number || number < 1 || number > 16384)
+      throw std::runtime_error(std::string("Invalid window ") + key);
+    *target = static_cast<int>(number);
+  }
+  if (result.min_width > result.width || result.min_height > result.height) throw std::runtime_error("Invalid minimum window size");
+  for (auto [key, target] : {std::pair{"resizable", &result.resizable}, {"create", &result.create}}) {
+    timeless::Value value(context, JS_GetPropertyStr(context, object, key));
+    if (!JS_IsUndefined(value.get())) {
+      if (!JS_IsBool(value.get())) throw std::runtime_error(std::string("Invalid window ") + key);
+      *target = JS_ToBool(context, value.get());
+    }
+  }
+  timeless::Value params(context, JS_GetPropertyStr(context, object, "params"));
+  if (!JS_IsUndefined(params.get())) {
+    if (!JS_IsObject(params.get()) || JS_IsArray(params.get())) throw std::runtime_error("Invalid window params");
+    timeless::Value json(context, JS_JSONStringify(context, params.get(), JS_UNDEFINED, JS_UNDEFINED));
+    if (JS_IsException(json.get())) throw std::runtime_error("Invalid window params");
+    result.params = timeless::string(context, json.get());
+  }
+  return result;
+}
+
+class Window;
+class ApplicationWindows {
+  std::unordered_map<std::string, std::unique_ptr<Window>> windows_;
+  std::unordered_set<std::string> closed_;
+  std::vector<WindowSettings> templates_;
+  std::string bundle_;
+  bool dev_, test_, embedded_;
+public:
+  ApplicationWindows(std::string bundle, bool dev, bool test, bool embedded);
+  ~ApplicationWindows();
+  Window &show(const WindowSettings &settings);
+  void closed(const std::string &id);
+  std::string request(JSContext *context, const std::string &action, JSValueConst input);
+  int run();
+  Window &start();
+  void collect_closed();
+  void test_lifecycle();
+};
+
 class Window {
+  friend class ApplicationWindows;
   struct Control {
     Window *owner;
     int id;
@@ -159,6 +227,9 @@ class Window {
     }
   };
   timeless::Runtime runtime_;
+  WindowSettings settings_;
+  ApplicationWindows *application_ = nullptr;
+  bool initialized_ = false;
   HWND window_ = nullptr;
   ComPtr<ID2D1Factory> factory_;
   ComPtr<IDWriteFactory> text_factory_;
@@ -1116,10 +1187,12 @@ class Window {
   void failure(const std::exception &error) {
     failed_ = true;
     std::cerr << error.what() << '\n';
+    if (!initialized_) return;
     if (!quiet_)
       MessageBoxW(window_, wide(error.what()).c_str(),
                   L"Timeless Windows error", MB_OK | MB_ICONERROR);
-    PostQuitMessage(1);
+    if (application_) close();
+    else PostQuitMessage(1);
   }
 
   static LRESULT CALLBACK control_proc(HWND window, UINT message, WPARAM wparam,
@@ -1392,17 +1465,15 @@ class Window {
 
   LRESULT message(UINT message, WPARAM wparam, LPARAM lparam) {
     switch (message) {
-#ifdef TIMELESS_WINDOW_CONFIGURED
     case WM_GETMINMAXINFO: {
       auto limits = reinterpret_cast<MINMAXINFO *>(lparam);
       const auto dpi = GetDpiForWindow(window_);
-      RECT minimum{0, 0, MulDiv(TIMELESS_WINDOW_MIN_WIDTH, dpi, 96), MulDiv(TIMELESS_WINDOW_MIN_HEIGHT, dpi, 96)};
+      RECT minimum{0, 0, MulDiv(settings_.min_width, dpi, 96), MulDiv(settings_.min_height, dpi, 96)};
       AdjustWindowRectExForDpi(&minimum, static_cast<DWORD>(GetWindowLongPtrW(window_, GWL_STYLE)), FALSE, WS_EX_CONTROLPARENT, dpi);
       limits->ptMinTrackSize.x = minimum.right - minimum.left;
       limits->ptMinTrackSize.y = minimum.bottom - minimum.top;
       return 0;
     }
-#endif
     case WM_CREATE:
       return 0;
     case WM_ERASEBKGND:
@@ -1583,8 +1654,17 @@ class Window {
     }
     case WM_DESTROY:
       KillTimer(window_, 1);
-      PostQuitMessage(0);
+      if (initialized_) {
+        if (application_) application_->closed(settings_.id);
+        else PostQuitMessage(0);
+      }
       return 0;
+    case WM_NCDESTROY: {
+      auto handle = window_;
+      SetWindowLongPtrW(handle, GWLP_USERDATA, 0);
+      window_ = nullptr;
+      return DefWindowProcW(handle, message, wparam, lparam);
+    }
     }
     return DefWindowProcW(window_, message, wparam, lparam);
   }
@@ -1611,8 +1691,8 @@ class Window {
   }
 
 public:
-  Window(const std::string &bundle, bool dev, bool test, bool embedded)
-      : bundle_(bundle), dev_(dev), quiet_(test) {
+  Window(const std::string &bundle, bool dev, bool test, bool embedded, WindowSettings settings = {}, ApplicationWindows *application = nullptr)
+      : settings_(std::move(settings)), application_(application), bundle_(bundle), dev_(dev), quiet_(test) {
     if (test) runtime_.turn_budget = std::chrono::seconds(30);
     check(D2D1CreateFactory(
         D2D1_FACTORY_TYPE_SINGLE_THREADED, __uuidof(ID2D1Factory), nullptr,
@@ -1651,35 +1731,47 @@ public:
     type.hIcon = LoadIconW(type.hInstance, MAKEINTRESOURCEW(1));
     if (!RegisterClassW(&type) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
       throw std::runtime_error("Cannot register window class");
-    const wchar_t *title = L"Timeless Windows";
+    const auto title = wide(settings_.title);
     DWORD style = WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN;
-    RECT frame{0, 0, 860, 680};
-#ifdef TIMELESS_WINDOW_CONFIGURED
-    title = TIMELESS_APP_TITLE;
-    SetCurrentProcessExplicitAppUserModelID(TIMELESS_APP_IDENTIFIER);
-    if (!TIMELESS_WINDOW_RESIZABLE) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
+    if (!settings_.resizable) style &= ~(WS_THICKFRAME | WS_MAXIMIZEBOX);
     const auto dpi = GetDpiForSystem();
-    frame.right = MulDiv(TIMELESS_WINDOW_WIDTH, dpi, 96);
-    frame.bottom = MulDiv(TIMELESS_WINDOW_HEIGHT, dpi, 96);
+    RECT frame{0, 0, MulDiv(settings_.width, dpi, 96), MulDiv(settings_.height, dpi, 96)};
     AdjustWindowRectExForDpi(&frame, style, FALSE, WS_EX_CONTROLPARENT, dpi);
+#ifdef TIMELESS_WINDOW_CONFIGURED
+    SetCurrentProcessExplicitAppUserModelID(TIMELESS_APP_IDENTIFIER);
 #endif
     if (!CreateWindowExW(
-            WS_EX_CONTROLPARENT, type.lpszClassName, title,
+            WS_EX_CONTROLPARENT, type.lpszClassName, title.c_str(),
             style, CW_USEDEFAULT, CW_USEDEFAULT,
             frame.right - frame.left, frame.bottom - frame.top, nullptr, nullptr, type.hInstance, this))
       throw std::runtime_error("Cannot create Timeless window");
-#ifdef TIMELESS_EMBEDDED_BUNDLE
-    if (embedded) runtime_.load(embedded_bundle(), bundle_);
-    else
-#else
-    (void)embedded;
-#endif
-      runtime_.load(bundle_);
-    if (dev_) {
-      modified_ = std::filesystem::last_write_time(timeless::file_path(bundle_));
-      observed_ = modified_;
+    try {
+      if (application_) {
+        auto context = runtime_.context();
+        timeless::Value global(context, JS_GetGlobalObject(context));
+        JS_SetPropertyStr(context, global.get(), "__timelessWindow", JS_ParseJSON(context, settings_.context().c_str(), settings_.context().size(), "window-context.json"));
+        timeless::Value data(context, JS_NewBigUint64(context, reinterpret_cast<uintptr_t>(this)));
+        JSValue capture = data.get();
+        JS_SetPropertyStr(context, global.get(), "__nativeBridge_window", JS_NewCFunctionData(context, window_request, 2, 0, 1, &capture));
+      }
+  #ifdef TIMELESS_EMBEDDED_BUNDLE
+      if (embedded) runtime_.load(embedded_bundle(), bundle_);
+      else
+  #else
+      (void)embedded;
+  #endif
+        runtime_.load(bundle_);
+      if (dev_) {
+        modified_ = std::filesystem::last_write_time(timeless::file_path(bundle_));
+        observed_ = modified_;
+      }
+      refresh();
+      if (failed_ || !runtime_.root()) throw std::runtime_error("Window did not render a root view");
+      initialized_ = true;
+    } catch (...) {
+      if (window_ && IsWindow(window_)) DestroyWindow(window_);
+      throw;
     }
-    refresh();
   }
   ~Window() {
     syncing_ = true;
@@ -1780,29 +1872,35 @@ public:
     }
     schedule_wake();
   }
-  int run() {
-    ShowWindow(window_, SW_SHOW);
-    MSG message{};
-    int result;
-    while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
-      if (message.message == WM_KEYDOWN && floating_key(message.wParam)) continue;
-      if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) {
-        auto node = runtime_.find(GetDlgCtrlID(message.hwnd));
-        if (node && node->button()) {
-          DispatchMessageW(&message);
-          continue;
-        }
-      }
-      HWND dialog = !floating_.empty() && controls_.count(floating_.back())
-        ? controls_.at(floating_.back())->window : window_;
-      if (!IsDialogMessageW(dialog, &message)) {
-        TranslateMessage(&message);
-        DispatchMessageW(&message);
-      }
+  void show() { ShowWindow(window_, IsIconic(window_) ? SW_RESTORE : SW_SHOW); SetForegroundWindow(window_); }
+  void close() { if (window_) PostMessageW(window_, WM_CLOSE, 0, 0); }
+  void dispose() { runtime_.evaluate("globalThis.__timelessDispose?.()"); }
+  void notify_closed(const std::string &id) { runtime_.evaluate("globalThis.__timelessWindowClosed?.(\"" + id + "\")"); refresh(); }
+  const WindowSettings &settings() const { return settings_; }
+  bool owns(HWND handle) const {
+    auto root = GetAncestor(handle, GA_ROOT);
+    return root == window_ || GetWindow(root, GW_OWNER) == window_;
+  }
+  bool translate(MSG &message) {
+    if (message.message == WM_KEYDOWN && floating_key(message.wParam)) return true;
+    if (message.message == WM_KEYDOWN && message.wParam == VK_RETURN) {
+      auto node = runtime_.find(GetDlgCtrlID(message.hwnd));
+      if (node && node->button()) { DispatchMessageW(&message); return true; }
     }
-    if (result < 0)
-      throw std::runtime_error("Windows message loop failed");
-    return static_cast<int>(message.wParam);
+    HWND dialog = !floating_.empty() && controls_.count(floating_.back()) ? controls_.at(floating_.back())->window : window_;
+    return IsDialogMessageW(dialog, &message);
+  }
+  static JSValue window_request(JSContext *context, JSValueConst, int argc, JSValueConst *argv, int, JSValue *data) {
+    try {
+      uint64_t address = 0;
+      if (JS_ToBigUint64(context, &address, data[0]) < 0 || argc != 2) throw std::runtime_error("Invalid window bridge call");
+      auto self = reinterpret_cast<Window *>(static_cast<uintptr_t>(address));
+      const auto json = timeless::string(context, argv[1]);
+      timeless::Value input(context, JS_ParseJSON(context, json.data(), json.size(), "window-request.json"));
+      if (JS_IsException(input.get())) return JS_EXCEPTION;
+      auto result = self->application_->request(context, timeless::string(context, argv[0]), input.get());
+      return JS_NewString(context, result.c_str());
+    } catch (const std::exception &error) { return JS_ThrowInternalError(context, "%s", error.what()); }
   }
   void test_application() {
     ShowWindow(window_, SW_SHOWNOACTIVATE);
@@ -1811,7 +1909,7 @@ public:
     wchar_t title[512]{};
     GetWindowTextW(window_, title, 512);
 #ifdef TIMELESS_WINDOW_CONFIGURED
-    if (std::wstring(title) != TIMELESS_APP_TITLE) throw std::runtime_error("Application title does not match tm configuration");
+    if (std::wstring(title) != wide(settings_.title)) throw std::runtime_error("Application title does not match tm configuration");
 #endif
     std::cout << "Application ready: " << utf8(title) << '\n';
   }
@@ -2122,6 +2220,130 @@ public:
     SelectObject(memory, previous); DeleteObject(bitmap); DeleteDC(memory); ReleaseDC(nullptr, source);
   }
 };
+ApplicationWindows::ApplicationWindows(std::string bundle, bool dev, bool test, bool embedded)
+    : bundle_(std::move(bundle)), dev_(dev), test_(test), embedded_(embedded) {
+  WindowSettings defaults;
+#ifdef TIMELESS_WINDOW_CONFIGURED
+  defaults.title = utf8(TIMELESS_APP_TITLE);
+  defaults.width = TIMELESS_WINDOW_WIDTH; defaults.height = TIMELESS_WINDOW_HEIGHT;
+  defaults.min_width = TIMELESS_WINDOW_MIN_WIDTH; defaults.min_height = TIMELESS_WINDOW_MIN_HEIGHT;
+  defaults.resizable = TIMELESS_WINDOW_RESIZABLE;
+#endif
+#ifdef TIMELESS_APP_CONFIG_JSON
+  timeless::Runtime runtime;
+  auto context = runtime.context();
+  const std::string json = TIMELESS_APP_CONFIG_JSON;
+  timeless::Value config(context, JS_ParseJSON(context, json.data(), json.size(), "tm.json"));
+  timeless::Value app(context, JS_GetPropertyStr(context, config.get(), "app"));
+  timeless::Value list(context, JS_GetPropertyStr(context, app.get(), "windows"));
+  if (JS_IsArray(list.get())) {
+    timeless::Value length(context, JS_GetPropertyStr(context, list.get(), "length"));
+    uint32_t count = 0; JS_ToUint32(context, &count, length.get());
+    for (uint32_t i = 0; i < count; ++i) {
+      timeless::Value item(context, JS_GetPropertyUint32(context, list.get(), i));
+      auto settings = defaults;
+      settings.id = settings.template_name = property_string(context, item.get(), "label", "main");
+      templates_.push_back(read_settings(context, item.get(), settings));
+    }
+  }
+#endif
+  if (templates_.empty()) templates_.push_back(defaults);
+}
+ApplicationWindows::~ApplicationWindows() { windows_.clear(); }
+Window &ApplicationWindows::show(const WindowSettings &settings) {
+  if (auto it = windows_.find(settings.id); it != windows_.end()) { it->second->show(); return *it->second; }
+  auto window = std::make_unique<Window>(bundle_, dev_, test_, embedded_, settings, this);
+  auto &result = *window;
+  windows_.emplace(settings.id, std::move(window));
+  if (!test_) result.show();
+  return result;
+}
+Window &ApplicationWindows::start() {
+  Window *first = nullptr;
+  for (const auto &settings : templates_) if (settings.create) {
+    auto &window = show(settings);
+    if (!first) first = &window;
+  }
+  if (!first) throw std::runtime_error("No startup window configured");
+  return *first;
+}
+void ApplicationWindows::closed(const std::string &id) {
+  closed_.insert(id);
+  PostThreadMessageW(GetCurrentThreadId(), WM_APP + 41, 0, 0);
+}
+std::string ApplicationWindows::request(JSContext *context, const std::string &action, JSValueConst input) {
+  const auto id = property_string(context, input, "id", "");
+  auto it = windows_.find(id);
+  if (action == "get") return "{\"value\":" + (it == windows_.end() ? "null" : it->second->settings().context()) + "}";
+  if (action == "show") {
+    const auto name = property_string(context, input, "template", "");
+    auto found = std::find_if(templates_.begin(), templates_.end(), [&](const auto &settings) { return settings.template_name == name; });
+    if (found == templates_.end()) throw std::runtime_error("Unknown window template: " + name);
+    show(read_settings(context, input, *found));
+  } else if (action == "focus" || action == "close") {
+    if (it == windows_.end()) throw std::runtime_error("Window is not open: " + id);
+    if (action == "focus") it->second->show(); else it->second->close();
+  } else throw std::runtime_error("Unknown window action");
+  return "{\"value\":null}";
+}
+void ApplicationWindows::collect_closed() {
+  auto removed = std::move(closed_);
+  closed_.clear();
+  for (const auto &id : removed) {
+    if (auto it = windows_.find(id); it != windows_.end()) {
+      it->second->dispose();
+      windows_.erase(it);
+    }
+    std::vector<std::string> remaining;
+    for (const auto &[key, window] : windows_) remaining.push_back(key);
+    for (const auto &key : remaining)
+      if (auto it = windows_.find(key); it != windows_.end()) it->second->notify_closed(id);
+  }
+}
+void ApplicationWindows::test_lifecycle() {
+  auto require = [](bool value, const char *message) { if (!value) throw std::runtime_error(message); };
+  const auto first_id = std::find_if(templates_.begin(), templates_.end(), [](const auto &item) { return item.create; })->id;
+  auto &first = *windows_.at(first_id);
+  auto settings = first.settings();
+  settings.id = "window-test-secondary";
+  settings.width = 760; settings.height = 600;
+  settings.min_width = 400; settings.min_height = 300;
+  settings.params = "{\"article_id\":\"123\"}";
+  auto &second = show(settings);
+  require(&show(settings) == &second, "Repeated show must reuse the native window");
+  RECT content{}; GetClientRect(second.window_, &content);
+  require(content.right == MulDiv(760, GetDpiForWindow(second.window_), 96), "Each window must use its configured content width");
+  second.runtime_.evaluate("if(__timelessWindow.params.article_id !== '123') throw Error('Missing window params')");
+  first.runtime_.evaluate("if(__timelessWindow.params.article_id) throw Error('Window contexts must be isolated')");
+  const auto secondary_id = settings.id;
+  SendMessageW(second.window_, WM_CLOSE, 0, 0);
+  collect_closed();
+  require(!windows_.count(secondary_id), "Closing must release the window ID and runtime");
+  auto &reopened = show(settings);
+  SendMessageW(first.window_, WM_CLOSE, 0, 0);
+  collect_closed();
+  require(windows_.count(secondary_id) && IsWindow(reopened.window_), "Closing the main window must preserve another window");
+  SendMessageW(reopened.window_, WM_CLOSE, 0, 0);
+  collect_closed();
+  require(windows_.empty(), "The application exits after its last window closes");
+  std::cout << "Windows multiwindow lifecycle passed\n";
+}
+int ApplicationWindows::run() {
+  MSG message{};
+  int result = 0;
+  while ((result = GetMessageW(&message, nullptr, 0, 0)) > 0) {
+    if (message.message == WM_APP + 41 && !message.hwnd) {
+      collect_closed();
+      if (windows_.empty()) return 0;
+      continue;
+    }
+    bool handled = false;
+    for (const auto &[id, window] : windows_) if (window->owns(message.hwnd)) { handled = window->translate(message); break; }
+    if (!handled) { TranslateMessage(&message); DispatchMessageW(&message); }
+  }
+  if (result < 0) throw std::runtime_error("Windows message loop failed");
+  return static_cast<int>(message.wParam);
+}
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
@@ -2132,6 +2354,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
   bool test = false;
   bool shared_test = false;
   bool application_test = false;
+  bool windows_test = false;
   try {
     INITCOMMONCONTROLSEX controls{sizeof(controls), ICC_STANDARD_CLASSES};
     if (!InitCommonControlsEx(&controls))
@@ -2150,6 +2373,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         test = true;
       else if (argument == L"--test-shadcn")
         test = shared_test = true;
+      else if (argument == L"--test-windows")
+        test = windows_test = true;
       else if (argument == L"--test-application")
         test = application_test = true;
       else
@@ -2171,12 +2396,13 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
           utf8((std::filesystem::path(executable).parent_path() / L"app.js")
                    .wstring());
     }
-    Window window(bundle, dev, test, embedded);
+    ApplicationWindows application(bundle, dev, test, embedded);
+    auto &window = application.start();
     if (test) {
-      if (application_test) window.test_application(); else if (shared_test) window.test_shadcn(); else window.test();
+      if (windows_test) application.test_lifecycle(); else if (application_test) window.test_application(); else if (shared_test) window.test_shadcn(); else window.test();
       result = 0;
     } else
-      result = window.run();
+      result = application.run();
   } catch (const std::exception &error) {
     std::cerr << error.what() << '\n';
     if (!test)
