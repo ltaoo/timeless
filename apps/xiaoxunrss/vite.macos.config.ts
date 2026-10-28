@@ -19,7 +19,7 @@ export function nativeConfig({ mode }: { mode: string }, platform = "macos") {
       minify: mode !== "development",
       sourcemap: true,
       rollupOptions: {
-        input: resolve(__dirname, `index.${platform}.html`),
+        input: resolve(__dirname, `index.${platform}.js`),
         output: {
           format: "iife" as const,
           entryFileNames: "app.js",

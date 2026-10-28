@@ -1,5 +1,11 @@
 import { render } from "@timeless/timeless-dom";
-import { ApplicationModel } from "./src/model.js";
-import { ApplicationView } from "./src/view.js";
+import { createApplication } from "./src/application.js";
+import * as data from "./src/data.js";
 
-render(ApplicationView(ApplicationModel()), document.getElementById("root"));
+const { app, model, view } = createApplication(data);
+globalThis.__timelessDispose = () => {
+  model.destroy();
+  app.destroy();
+};
+window.addEventListener("pagehide", globalThis.__timelessDispose);
+render(view, document.getElementById("root"));

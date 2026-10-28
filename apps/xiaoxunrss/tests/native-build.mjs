@@ -5,34 +5,33 @@ import { runInNewContext } from "node:vm";
 for (const platform of ["macos", "windows"]) {
   let root;
   const timers = [];
-  runInNewContext(
-    readFileSync(
-      new URL(`../dist/${platform}/app.js`, import.meta.url),
-      "utf8",
-    ),
-    {
-      console: {
-        log() {},
-        warn() {},
-        error(...args) {
-          throw Error(args.join(" "));
-        },
+  const context = {
+    console: {
+      log() {},
+      warn() {},
+      error(...args) {
+        throw Error(args.join(" "));
       },
-      setTimeout(callback) {
-        timers.push(callback);
-        return timers.length;
-      },
-      clearTimeout() {},
-      setInterval() {
-        return 0;
-      },
-      clearInterval() {},
-      __nativeBridge_render(node) {
-        root = node;
-      },
-      __nativeBridge_relayout() {},
     },
+    setTimeout(callback) {
+      timers.push(callback);
+      return timers.length;
+    },
+    clearTimeout() {},
+    setInterval() {
+      return 0;
+    },
+    clearInterval() {},
+    __nativeBridge_render(node) {
+      root = node;
+    },
+    __nativeBridge_relayout() {},
+  };
+  const source = readFileSync(
+    new URL(`../dist/${platform}/app.js`, import.meta.url),
+    "utf8",
   );
+  runInNewContext(source, context);
   for (let i = 0; timers.length; i++) {
     assert.ok(i < 100);
     timers.shift()();
@@ -111,6 +110,30 @@ for (const platform of ["macos", "windows"]) {
     scrollHeight: 7840,
   });
   assert.equal(list.rowCount, 60);
+  let detail;
+  runInNewContext(source, {
+    ...context,
+    __timelessWindow: {
+      id: "article-fixture-500",
+      template: "article",
+      params: { article_id: "fixture-500" },
+    },
+    __nativeBridge_window() {
+      return '{"value":null}';
+    },
+    __nativeBridge_render(node) {
+      detail = node;
+    },
+  });
+  assert.equal(detail.attrs.n, "article-window");
+  assert.ok(
+    all(detail).some(
+      (node) => node.type === "text" && node.value === "虚拟文章 501",
+    ),
+  );
+  assert.ok(
+    !all(detail).some((node) => node.attrs?.n === "subscriptions-column"),
+  );
   console.log(
     `${platform}: article 500, 20-row batches, bidirectional loading and virtual rows passed.`,
   );

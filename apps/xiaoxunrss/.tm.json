@@ -6,14 +6,27 @@
     "buildNumber": "1",
     "identifier": "com.funzm.xiaoxunrss",
     "description": "小讯 RSS 阅读器",
-    "logo": "assets/logo.png"
-  },
-  "window": {
-    "width": 1200,
-    "height": 800,
-    "minWidth": 960,
-    "minHeight": 480,
-    "resizable": true
+    "logo": "assets/logo.png",
+    "windows": [
+      {
+        "label": "main",
+        "create": true,
+        "width": 1200,
+        "height": 800,
+        "minWidth": 960,
+        "minHeight": 480,
+        "resizable": true
+      },
+      {
+        "label": "article",
+        "create": false,
+        "width": 760,
+        "height": 900,
+        "minWidth": 480,
+        "minHeight": 360,
+        "resizable": true
+      }
+    ]
   },
   "platforms": {
     "macos": {

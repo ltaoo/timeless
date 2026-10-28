@@ -200,84 +200,18 @@ export function ApplicationView(model) {
           }),
         ],
       ),
-      View(
-        {
-          class: "reader-column",
-          attributes: {
-            n: "reader-column",
-            role: "main",
-            "aria-label": "文章详情",
-          },
-        },
-        [
+      ReaderColumnView(model),
+      Show({
+        when: computed(model.window_error, (message) => Boolean(message)),
+        ok: () =>
           View(
-            { class: "reader-toolbar", attributes: { n: "reader-toolbar" } },
-            [
-              View(
-                {
-                  class: "reader-caption",
-                  attributes: { n: "reader-caption" },
-                },
-                ["文章详情"],
-              ),
-              View(
-                {
-                  class: "reader-duration",
-                  attributes: { n: "reader-duration" },
-                },
-                [model.reading_time],
-              ),
-            ],
-          ),
-          ScrollView(
             {
-              class: "reader-scroll",
-              horizontal: "hidden",
-              attributes: { n: "reader-scroll" },
+              class: "window-error",
+              attributes: { n: "window-open-error", role: "alert" },
             },
-            [
-              View(
-                { class: "article-paper", attributes: { n: "article-paper" } },
-                [
-                  View(
-                    {
-                      class: "reader-source",
-                      attributes: { n: "reader-article-meta" },
-                    },
-                    [model.article_meta],
-                  ),
-                  View(
-                    {
-                      class: "reader-title",
-                      attributes: {
-                        n: "reader-article-title",
-                        role: "heading",
-                        "aria-level": "1",
-                      },
-                    },
-                    [model.article_title],
-                  ),
-                  RichText({
-                    content: model.content,
-                    class: "reader-content",
-                    attributes: {
-                      n: "reader-article-content",
-                      "aria-label": "文章富文本正文",
-                    },
-                  }),
-                  View(
-                    {
-                      class: "reading-end",
-                      attributes: { n: "article-reading-end" },
-                    },
-                    ["读到这里，也可以停一停。"],
-                  ),
-                ],
-              ),
-            ],
+            [model.window_error],
           ),
-        ],
-      ),
+      }),
       ReaderMenuView(model.source_menu, model.source_menu_title, "source-menu"),
       ReaderMenuView(
         model.article_menu,
@@ -386,6 +320,92 @@ function ReaderMenuView(store, title, name) {
           },
           [item.label],
         ),
+      ),
+    ],
+  );
+}
+
+export function ArticleWindowView(model) {
+  return View(
+    {
+      class: "article-window",
+      attributes: { n: "article-window" },
+      onUnmounted: () => model.destroy(),
+    },
+    [ReaderColumnView(model)],
+  );
+}
+
+function ReaderColumnView(model) {
+  return View(
+    {
+      class: "reader-column",
+      attributes: {
+        n: "reader-column",
+        role: "main",
+        "aria-label": "文章详情",
+      },
+    },
+    [
+      View({ class: "reader-toolbar", attributes: { n: "reader-toolbar" } }, [
+        View(
+          {
+            class: "reader-caption",
+            attributes: { n: "reader-caption" },
+          },
+          ["文章详情"],
+        ),
+        View(
+          {
+            class: "reader-duration",
+            attributes: { n: "reader-duration" },
+          },
+          [model.reading_time],
+        ),
+      ]),
+      ScrollView(
+        {
+          class: "reader-scroll",
+          horizontal: "hidden",
+          attributes: { n: "reader-scroll" },
+        },
+        [
+          View({ class: "article-paper", attributes: { n: "article-paper" } }, [
+            View(
+              {
+                class: "reader-source",
+                attributes: { n: "reader-article-meta" },
+              },
+              [model.article_meta],
+            ),
+            View(
+              {
+                class: "reader-title",
+                attributes: {
+                  n: "reader-article-title",
+                  role: "heading",
+                  "aria-level": "1",
+                },
+              },
+              [model.article_title],
+            ),
+            RichText({
+              content: model.content,
+              class: "reader-content",
+              attributes: {
+                n: "reader-article-content",
+                "aria-label": "文章富文本正文",
+              },
+            }),
+            View(
+              {
+                class: "reading-end",
+                attributes: { n: "article-reading-end" },
+              },
+              ["读到这里，也可以停一停。"],
+            ),
+          ]),
+        ],
       ),
     ],
   );

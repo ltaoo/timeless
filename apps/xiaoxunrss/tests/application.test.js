@@ -1,9 +1,82 @@
 import { expect, it, vi } from "vitest";
-import { ApplicationModel } from "../src/model.js";
+import { ApplicationModel, ArticleWindowModel } from "../src/model.js";
+import { ApplicationView } from "../src/view.js";
 import { readFileSync } from "node:fs";
 import logo from "../assets/logo.json";
 import config from "../.tm.json";
 import { articles, subscriptions } from "../src/sample-data.js";
+import * as large_data from "../src/data.js";
+
+it("opens the right-clicked article without changing selection, and reuses its window", async () => {
+  const show = vi.fn().mockResolvedValue(undefined);
+  const windows = new Map();
+  const app = {
+    getWindow: (id) => windows.get(id),
+    createWindow: vi.fn((options) => {
+      const window = { show };
+      windows.set(options.id, window);
+      return window;
+    }),
+  };
+  const model = ApplicationModel({ articles, subscriptions, app });
+  const selected = model.state.value.article;
+  model.open_article_menu("walk-without-phone", {
+    clientX: 0,
+    clientY: 0,
+    preventDefault() {},
+    stopPropagation() {},
+  });
+  expect(model.article_menu.state.items[3].label).toBe("在新窗口打开");
+  expect(model.state.value.read).not.toContain("walk-without-phone");
+  expect(await model.open_article_window("walk-without-phone")).toBe(true);
+  expect(app.createWindow).toHaveBeenCalledWith(
+    expect.objectContaining({
+      template: "article",
+      id: "article-walk-without-phone",
+      params: { article_id: "walk-without-phone" },
+    }),
+  );
+  expect(model.state.value.article).toBe(selected);
+  expect(model.state.value.read).toContain("walk-without-phone");
+  await model.open_article_window("walk-without-phone");
+  expect(app.createWindow).toHaveBeenCalledOnce();
+  expect(show).toHaveBeenCalledTimes(2);
+  model.destroy();
+});
+
+it("shows creation failures and leaves failed articles unread", async () => {
+  const model = ApplicationModel({
+    articles,
+    subscriptions,
+    app: {
+      getWindow: () => null,
+      createWindow() {
+        return { show: () => Promise.reject(Error("blocked")) };
+      },
+    },
+  });
+  const view = ApplicationView(model);
+  expect(await model.open_article_window("walk-without-phone")).toBe(false);
+  expect(model.state.value.read).not.toContain("walk-without-phone");
+  expect(model.window_error.value).toContain("blocked");
+  const all = (node) => [
+    node,
+    ...(node.children ?? []).flatMap((child) => (child ? all(child) : [])),
+  ];
+  expect(
+    all(view).find((node) => node.state?.attributes?.n === "window-open-error")
+      ?.state.attributes.role,
+  ).toBe("alert");
+  expect(
+    ArticleWindowModel({ article_id: "walk-without-phone", articles })
+      .article_title,
+  ).toBe(articles.find((item) => item.id === "walk-without-phone").title);
+  expect(() => ArticleWindowModel({ article_id: "missing", articles })).toThrow(
+    "文章不存在",
+  );
+  model.destroy();
+  view.destroy();
+});
 
 it("shares the requested application identity and logo across the three entries", () => {
   const model = ApplicationModel({ articles, subscriptions });
@@ -102,7 +175,7 @@ it("filters sources and folders, opens articles and tracks session read state", 
 });
 
 it("starts the main application with 2000 subscriptions and 10000 articles", () => {
-  const model = ApplicationModel();
+  const model = ApplicationModel(large_data);
   expect(model.subscription_summary).toBe("本地示例 · 2000 个订阅源");
   expect(model.tree.state.value.total_rows).toBe(2002);
   expect(model.article_rows.value).toHaveLength(20);
@@ -122,7 +195,7 @@ it("starts the main application with 2000 subscriptions and 10000 articles", () 
 });
 
 it("loads twenty rows in either direction and preserves the visible anchor when prepending", () => {
-  const model = ApplicationModel();
+  const model = ApplicationModel(large_data);
   const setScrollTop = vi.fn();
   const unbind = model.bind_article_list({ setScrollTop });
   expect(setScrollTop).toHaveBeenLastCalledWith(10 * 196);

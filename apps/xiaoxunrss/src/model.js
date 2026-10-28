@@ -1,17 +1,10 @@
 import config from "../.tm.json";
 import { computed, ref, TreeModel, vm } from "@timeless/timeless";
-import {
-  articles as sample_articles,
-  subscriptions as sample_subscriptions,
-} from "./data.js";
 
 export const ARTICLE_BATCH_SIZE = 20;
 export const ARTICLE_ROW_HEIGHT = 196;
 
-export function ApplicationModel({
-  articles = sample_articles,
-  subscriptions = sample_subscriptions,
-} = {}) {
+export function ApplicationModel({ app, articles, subscriptions }) {
   const initial_index = articles.length >= 500 ? 499 : 0;
   function window_around(index, total) {
     const start = Math.max(
@@ -31,6 +24,7 @@ export function ApplicationModel({
   let pending_top = null;
   let updating = false;
   let disposed = false;
+  const window_error = ref("");
   const source_target = ref(null);
   const article_target = ref(null);
   const nodes = subscriptions.flatMap((node) => [
@@ -48,9 +42,7 @@ export function ApplicationModel({
     const node = node_by_key.get(key);
     if (!node) return [];
     const sources = new Set(node.children?.map((child) => child.key) ?? [key]);
-    const available = articles.filter(
-      (article) => sources.has(article.source),
-    );
+    const available = articles.filter((article) => sources.has(article.source));
     articles_by_source.set(key, available);
     return available;
   }
@@ -203,8 +195,36 @@ export function ApplicationModel({
           close_menus();
         },
       }),
+      new vm.MenuItemCore({
+        label: "在新窗口打开",
+        onClick: () => open_article_window(article_target.value),
+      }),
     ],
   });
+  async function open_article_window(id) {
+    const article = article_by_id.get(id);
+    if (!article) return false;
+    close_menus();
+    window_error.set("");
+    try {
+      if (!app) throw Error("当前宿主未提供多窗口能力");
+      const window_id = `article-${article.id}`;
+      const article_window =
+        app.getWindow(window_id) ??
+        app.createWindow({
+          template: "article",
+          id: window_id,
+          title: article.title,
+          params: { article_id: article.id },
+        });
+      await article_window.show();
+      if (!disposed) set_read([article.id], true);
+      return true;
+    } catch (error) {
+      if (!disposed) window_error.set(`无法打开文章窗口：${error.message}`);
+      return false;
+    }
+  }
   function close_menus() {
     for (const context of [source_menu, article_menu])
       if (context.menu.state.open)
@@ -300,6 +320,8 @@ export function ApplicationModel({
       '<p data-n="empty-article-message">这个订阅源还没有文章。可以在左侧选择其他来源，或返回「加载更多」。</p>',
   );
   return {
+    window_error,
+    open_article_window,
     title: config.app.title,
     name: config.app.name,
     subscription_summary: `本地示例 · ${nodes.filter((node) => !node.children && node.key !== "all").length} 个订阅源`,
@@ -339,6 +361,7 @@ export function ApplicationModel({
       article_menu.destroy();
       tree.destroy();
       for (const value of [
+        window_error,
         source_title,
         list_count,
         loaded_range,
@@ -357,5 +380,17 @@ export function ApplicationModel({
       ])
         value.destroy();
     },
+  };
+}
+
+export function ArticleWindowModel({ article_id, articles }) {
+  const article = articles.find((item) => item.id === article_id);
+  if (!article) throw Error(`文章不存在：${article_id}`);
+  return {
+    article_title: article.title,
+    article_meta: `${article.author} · ${article.date}`,
+    reading_time: article.duration,
+    content: article.content,
+    destroy() {},
   };
 }
