@@ -120,6 +120,58 @@ it("reports missing and malformed .tm.json files", () => {
   expect(() => loadProject(root)).toThrow();
 });
 
+it("preserves window templates and selects the configured startup window", () => {
+  const project = loadProject(
+    fixture({
+      app: {
+        name: "demo",
+        windows: [
+          { label: "article", create: false, width: 760, height: 900 },
+          {
+            label: "reader",
+            create: true,
+            title: "Reader",
+            width: 1200,
+            height: 800,
+          },
+        ],
+      },
+    }),
+  );
+  expect(project.window.width).toBe(1200);
+  expect(project.app.windows).toHaveLength(2);
+  const macos = generateConfig(project, "macos");
+  expect(
+    JSON.parse(readFileSync(join(macos, "tm.json"), "utf8")).app.windows,
+  ).toEqual(project.app.windows);
+  const windows = generateConfig(project, "windows");
+  const header = readFileSync(join(windows, "tm-config.h"), "utf8");
+  expect(header).toContain("TIMELESS_APP_CONFIG_JSON");
+  expect(header).toContain('\\"label\\":\\"article\\"');
+  expect(loadProject(fixture()).app.windows[0]).toMatchObject({
+    label: "main",
+    create: true,
+    width: 800,
+  });
+});
+
+it.each(
+  [
+    [],
+    [{ label: "main" }, { label: "main" }],
+    [{ label: "a", create: false }],
+    [{ label: "../bad" }],
+    [{ label: "a", create: "true" }],
+    [{ label: "a", width: 0 }],
+    [{ label: "a", height: 100, minHeight: 200 }],
+    [{ label: "a", unknown: true }],
+  ].map((windows) => [windows]),
+)("rejects invalid window templates: %j", (windows) => {
+  expect(() =>
+    loadProject(fixture({ app: { name: "demo", windows } })),
+  ).toThrow();
+});
+
 it.skipIf(process.platform !== "darwin")(
   "converts a shared PNG logo to an ICNS resource",
   () => {

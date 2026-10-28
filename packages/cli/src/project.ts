@@ -10,6 +10,16 @@ import { basename, extname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
 
 export type Platform = "macos" | "windows" | "web";
+export interface WindowConfiguration {
+  label: string;
+  create: boolean;
+  title?: string;
+  width: number;
+  height: number;
+  minWidth: number;
+  minHeight: number;
+  resizable: boolean;
+}
 export interface Project {
   root: string;
   app: {
@@ -21,6 +31,7 @@ export interface Project {
     description: string;
     author: string;
     logo?: string;
+    windows: WindowConfiguration[];
   };
   window: {
     width: number;
@@ -124,6 +135,7 @@ export function loadProject(root = process.cwd()): Project {
     "description",
     "author",
     "logo",
+    "windows",
   ]);
   fields(window, "window", [
     "width",
@@ -184,22 +196,69 @@ export function loadProject(root = process.cwd()): Project {
   const buildNumber = text(app.buildNumber, "1", "app.buildNumber");
   if (!/^[1-9]\d*$/.test(buildNumber))
     throw Error("app.buildNumber must be a positive integer string");
-  const width = number(window.width, 800, "window.width"),
-    height = number(window.height, 560, "window.height");
-  const minWidth = number(
-      window.minWidth,
+  if (raw.window !== undefined && app.windows !== undefined)
+    throw Error("Use either window or app.windows, not both");
+  if (
+    app.windows !== undefined &&
+    (!Array.isArray(app.windows) || !app.windows.length)
+  )
+    throw Error("app.windows must be a non-empty array");
+  const configured_windows: WindowConfiguration[] = (
+    app.windows ?? [{ ...window, label: "main" }]
+  ).map((value: unknown, index: number) => {
+    const field = `app.windows[${index}]`;
+    const item = object(value, field);
+    fields(item, field, [
+      "label",
+      "create",
+      "title",
+      "width",
+      "height",
+      "minWidth",
+      "minHeight",
+      "resizable",
+    ]);
+    const label = text(item.label, "main", `${field}.label`);
+    if (!/^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$/.test(label))
+      throw Error(`Invalid ${field}.label`);
+    const width = number(item.width, 800, `${field}.width`);
+    const height = number(item.height, 560, `${field}.height`);
+    const minWidth = number(
+      item.minWidth,
       Math.min(width, 400),
-      "window.minWidth",
-    ),
-    minHeight = number(
-      window.minHeight,
-      Math.min(height, 300),
-      "window.minHeight",
+      `${field}.minWidth`,
     );
-  if (minWidth > width || minHeight > height)
-    throw Error("window minimum size must not exceed its initial size");
-  if (window.resizable !== undefined && typeof window.resizable !== "boolean")
-    throw Error("window.resizable must be boolean");
+    const minHeight = number(
+      item.minHeight,
+      Math.min(height, 300),
+      `${field}.minHeight`,
+    );
+    if (minWidth > width || minHeight > height)
+      throw Error(`${field} minimum size must not exceed its initial size`);
+    for (const key of ["create", "resizable"])
+      if (item[key] !== undefined && typeof item[key] !== "boolean")
+        throw Error(`${field}.${key} must be boolean`);
+    return {
+      label,
+      create: item.create ?? true,
+      ...(item.title === undefined
+        ? {}
+        : { title: text(item.title, title, `${field}.title`) }),
+      width,
+      height,
+      minWidth,
+      minHeight,
+      resizable: item.resizable ?? true,
+    };
+  });
+  if (
+    new Set(configured_windows.map((item) => item.label)).size !==
+    configured_windows.length
+  )
+    throw Error("app.windows labels must be unique");
+  if (!configured_windows.some((item) => item.create))
+    throw Error("At least one window must have create: true");
+  const initial_window = configured_windows.find((item) => item.create)!;
   const minimumSystemVersion = text(
     macos.minimumSystemVersion,
     "13.0",
@@ -236,6 +295,7 @@ export function loadProject(root = process.cwd()): Project {
     app: {
       name,
       title,
+      windows: configured_windows,
       version,
       identifier,
       buildNumber,
@@ -244,11 +304,11 @@ export function loadProject(root = process.cwd()): Project {
       logo: asset(root, app.logo, "app.logo", [".png"]),
     },
     window: {
-      width,
-      height,
-      minWidth,
-      minHeight,
-      resizable: window.resizable ?? true,
+      width: initial_window.width,
+      height: initial_window.height,
+      minWidth: initial_window.minWidth,
+      minHeight: initial_window.minHeight,
+      resizable: initial_window.resizable,
     },
     platforms: {
       macos: {
@@ -478,7 +538,7 @@ export function generateConfig(project: Project, platform: Platform): string {
     const icon = windowsIcon(project, dir);
     writeFileSync(
       join(dir, "tm-config.h"),
-      `#pragma once\n#define TIMELESS_WINDOW_CONFIGURED 1\n#define TIMELESS_APP_TITLE L${JSON.stringify(app.title)}\n#define TIMELESS_APP_IDENTIFIER L${JSON.stringify(app.identifier)}\n#define TIMELESS_WINDOW_WIDTH ${project.window.width}\n#define TIMELESS_WINDOW_HEIGHT ${project.window.height}\n#define TIMELESS_WINDOW_MIN_WIDTH ${project.window.minWidth}\n#define TIMELESS_WINDOW_MIN_HEIGHT ${project.window.minHeight}\n#define TIMELESS_WINDOW_RESIZABLE ${project.window.resizable ? 1 : 0}\n`,
+      `#pragma once\n#define TIMELESS_WINDOW_CONFIGURED 1\n#define TIMELESS_APP_CONFIG_JSON ${JSON.stringify(JSON.stringify({ app: metadata, window: project.window }))}\n#define TIMELESS_APP_TITLE L${JSON.stringify(app.title)}\n#define TIMELESS_APP_IDENTIFIER L${JSON.stringify(app.identifier)}\n#define TIMELESS_WINDOW_WIDTH ${project.window.width}\n#define TIMELESS_WINDOW_HEIGHT ${project.window.height}\n#define TIMELESS_WINDOW_MIN_WIDTH ${project.window.minWidth}\n#define TIMELESS_WINDOW_MIN_HEIGHT ${project.window.minHeight}\n#define TIMELESS_WINDOW_RESIZABLE ${project.window.resizable ? 1 : 0}\n`,
     );
     writeFileSync(
       join(dir, "app.manifest"),
