@@ -46,13 +46,14 @@ describe("portable surfaces", () => {
       expect(host.setAttribute).toHaveBeenCalledTimes(calls);
     }
   });
-  it("delegates modal state and dismissal to the host, cleaning up on unmount", () => {
+  it.each(["host", "node"])("delegates modal state and dismissal when mounted events expose a %s", (target) => {
     const open = ref(false),
       onClose = vi.fn(),
       cleanup = vi.fn();
     const host = { setOpen: vi.fn(), bindDismiss: vi.fn(() => cleanup) };
     const modal = Modal({ open, onClose });
-    modal.onMounted({ target: host });
+    modal.$elm = host;
+    modal.onMounted({ target: target === "host" ? host : {} });
     expect(host.setOpen).toHaveBeenLastCalledWith(false, true);
     open.set(true);
     expect(host.setOpen).toHaveBeenLastCalledWith(true, true);

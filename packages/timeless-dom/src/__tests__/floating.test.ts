@@ -91,3 +91,25 @@ it("opens Tooltip content without taking focus and releases listeners on hide", 
   expect(remove).toHaveBeenCalledTimes(2);
   expect(surface.style.display).toBe("none");
 });
+
+
+it("dismisses context popovers anchored to virtual coordinates and releases listeners", () => {
+  const surface = new Surface();
+  hosts.views.push(surface);
+  const anchor = { getBoundingClientRect: () => surface.getBoundingClientRect() };
+  const host = DOMPopover({ build: vi.fn(), elm: { state: { anchor: () => anchor } } as any });
+  host.render();
+  const dismiss = vi.fn(() => host.setOpen(false));
+  const unbind = host.bindDismiss(dismiss);
+  host.setOpen(true);
+  surface.dispatchEvent(new Event("pointerdown"));
+  expect(surface.open).toBe(true);
+  document.dispatchEvent(new Event("pointerdown"));
+  expect(dismiss).toHaveBeenCalledOnce();
+  expect(surface.open).toBe(false);
+  unbind();
+  host.setOpen(true);
+  document.dispatchEvent(new Event("pointerdown"));
+  expect(dismiss).toHaveBeenCalledOnce();
+  expect(surface.open).toBe(true);
+});

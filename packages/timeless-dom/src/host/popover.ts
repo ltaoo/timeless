@@ -87,7 +87,7 @@ export function DOMPopover(props: {
         if (!element.matches(":popover-open")) return;
         if (
           !element.contains(event.target as Node) &&
-          !anchor()?.contains(event.target as Node)
+          !anchor()?.contains?.(event.target as Node)
         )
           onClose?.();
       };
@@ -102,8 +102,8 @@ export function DOMPopover(props: {
       window.addEventListener("resize", position);
       window.addEventListener("scroll", position, true);
       return () => {
-        document.removeEventListener("pointerdown", pointer, true);
-        document.removeEventListener("keydown", key, true);
+        document.removeEventListener("pointerdown", pointer, { capture: true });
+        document.removeEventListener("keydown", key, { capture: true });
         window.removeEventListener("resize", position);
         window.removeEventListener("scroll", position, true);
       };

@@ -20,7 +20,7 @@ export function Modal(props: ModalProps = {}, children?: ViewChildren) {
         ...rest.attributes,
       },
       onMounted(event) {
-        const host = event.target as typeof event.target & {
+        const host = (view.$elm ?? event.target) as typeof event.target & {
           setOpen?: (open: boolean, modal: boolean) => void;
           bindDismiss?: (onClose?: () => void) => () => void;
         };
