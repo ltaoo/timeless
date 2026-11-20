@@ -3,6 +3,7 @@ import JavaScriptCore
 
 /// Timeless owns decoration and children; AppKit supplies the view, input and accessibility.
 class FlippedView: NSView {
+    var sharedElementOpacity: CGFloat?
     override var isFlipped: Bool { true }
     private(set) var jsNode: JSValue?
     private var button = false

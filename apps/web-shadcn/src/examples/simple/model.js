@@ -1,4 +1,4 @@
-import { ref, computed, vm, kit } from "@timeless/timeless";
+import { ref, computed, transitionSharedElements, vm, kit } from "@timeless/timeless";
 import { ButtonPageModel } from "./pages/buttons-model.js";
 import { FormPageModel } from "./pages/forms-model.js";
 import { FloatingPageModel } from "./pages/floating-model.js";
@@ -89,15 +89,21 @@ export function SimplePageModel({
         ]
       : []),
   ];
+  const route_pages = [...pages, {
+    key: "shared_detail", title: "Timeless 详情", path: "/home/transition/detail",
+  }];
   const form = FormPageModel();
   const floating = FloatingPageModel();
   const components = ComponentsPageModel();
-  const transition = TransitionPageModel();
+  const transition = TransitionPageModel({
+    onOpenDetail: () => navigate("/home/transition/detail"),
+    onReturnToCards: () => go(-1),
+  });
   const tree = TreePageModel();
   const article = ArticlePageModel();
   const { routes } = kit.buildRoutes(
     Object.fromEntries(
-      pages.map((page) => [
+      route_pages.map((page) => [
         page.key,
         { title: page.title, pathname: page.path },
       ]),
@@ -119,6 +125,9 @@ export function SimplePageModel({
   });
   const navigation = ref(history.state);
   const path = computed(navigation, (state) => state.href);
+  const navigationPath = computed(path, (value) =>
+    value === "/home/transition/detail" ? "/home/transition" : value,
+  );
   const dark = ref(initialDark);
   onThemeChange(dark.value);
   let viewport;
@@ -130,12 +139,12 @@ export function SimplePageModel({
   const back = new vm.ButtonCore({
     variant: "outline",
     size: "icon",
-    onClick: () => history.back(),
+    onClick: () => go(-1),
   });
   const forward = new vm.ButtonCore({
     variant: "outline",
     size: "icon",
-    onClick: () => history.forward(),
+    onClick: () => go(1),
   });
   const stopHistory = history.onStateChange((state) => {
     form.dismiss();
@@ -151,12 +160,46 @@ export function SimplePageModel({
     else forward.enable();
     if (viewport) viewport.scrollTop = 0;
   });
+  function changeRoute(target, update) {
+    const cards = "/home/transition", detail = "/home/transition/detail";
+    if ((path.value === cards && target === detail) || (path.value === detail && target === cards)) {
+      return transitionSharedElements(update, { duration: 500 });
+    }
+    update();
+  }
+  function go(direction) {
+    const target = history.stacks[history.cursor + direction];
+    if (!target) return;
+    return changeRoute(target.href, () => direction < 0 ? history.back() : history.forward());
+  }
   function navigate(target) {
-    const page = pages.find((item) => item.path === target);
+    const page = route_pages.find((item) => item.path === target);
     if (!page || target === path.value) return;
-    history.push(`root.${page.key}`);
+    return changeRoute(target, () => history.push(`root.${page.key}`));
   }
   navigate("/home/general");
+  const page_models = route_pages.map((page) => ({
+    ...page,
+    current: computed(navigationPath, (value) =>
+      value === page.path ? "page" : "false",
+    ),
+    navigationClass: computed(
+      navigationPath,
+      (value) =>
+        `w-full justify-start! ${value === page.path ? "bg-[var(--background)]! tt-text-foreground" : ""}`,
+    ),
+    pageClass: computed(path, (value) =>
+      value === page.path
+        ? page.key === "table"
+          ? "flex min-h-0 flex-1 flex-col"
+          : "flex flex-col gap-6"
+        : "hidden",
+    ),
+    store: new vm.ButtonCore({
+      variant: "ghost",
+      onClick: () => navigate(page.path),
+    }),
+  }));
   return {
     path,
     outletClass: computed(path, (value) =>
@@ -164,35 +207,15 @@ export function SimplePageModel({
     ),
     title: computed(
       path,
-      (value) => pages.find((page) => page.path === value)?.title,
+      (value) => route_pages.find((page) => page.path === value)?.title,
     ),
     rootClass: computed(
       dark,
       (value) =>
         `${value ? "dark " : ""}flex h-full w-full flex-row tt-bg-background tt-text-foreground`,
     ),
-    pages: pages.map((page) => ({
-      ...page,
-      current: computed(path, (value) =>
-        value === page.path ? "page" : "false",
-      ),
-      navigationClass: computed(
-        path,
-        (value) =>
-          `w-full justify-start! ${value === page.path ? "bg-[var(--background)]! tt-text-foreground" : ""}`,
-      ),
-      pageClass: computed(path, (value) =>
-        value === page.path
-          ? page.key === "table"
-            ? "flex min-h-0 flex-1 flex-col"
-            : "flex flex-col gap-6"
-          : "hidden",
-      ),
-      store: new vm.ButtonCore({
-        variant: "ghost",
-        onClick: () => navigate(page.path),
-      }),
-    })),
+    pages: page_models.filter((page) => page.key !== "shared_detail"),
+    routePages: page_models,
     buttons: ButtonPageModel(),
     form,
     floating,

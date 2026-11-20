@@ -18,6 +18,7 @@ export type { Context } from "./context/context";
 
 // Content
 export * from "./content/view";
+export * from "./content/shared-element";
 export * from "./content/disclosure";
 export * from "./content/canvas";
 export * from "./floating/modal";

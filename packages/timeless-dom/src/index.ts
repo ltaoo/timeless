@@ -100,6 +100,8 @@ function isHTMLElement(value: unknown): boolean {
   return unwrapElement(value) instanceof HTMLElement;
 }
 
+import { transition_shared_elements } from "./shared-element";
+
 function getBoundingClientRect(element: unknown): Rect {
   if (!element) {
     return { ...zeroRect };
@@ -254,6 +256,8 @@ export const platform = setPlatform<Platform>({
   isElement,
 
   isHTMLElement,
+
+  transitionSharedElements: transition_shared_elements,
 
   getBoundingClientRect,
 

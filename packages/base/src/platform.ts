@@ -28,6 +28,8 @@ export type Strategy = "absolute" | "fixed";
 
 export interface Platform {
   windows?: WindowHost;
+  /** Animate matching SharedElement views around one synchronous state update. */
+  transitionSharedElements?(update: () => void, options: { duration: number }): Promise<void>;
   /** Optional host extensions. Consumers must check availability on other renderers. */
   parseHTML?(html: string): ParsedHTML;
   createTextRange?(

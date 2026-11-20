@@ -21,8 +21,28 @@ class NativeViewRenderer {
     private let bindings = NSMapTable<NSView, JSValue>.weakToStrongObjects()
     private let textMeasurements = NSMapTable<NSTextField, TextMeasureContext>.weakToStrongObjects()
 
+    private let sharedElements = NativeSharedElements()
+
     init(bridge: JSBridge) {
         self.bridge = bridge
+        bridge.onSharedElementTransition = { [weak self] update, duration, done in
+            guard let self = self else { update.call(withArguments: []); done.call(withArguments: []); return }
+            self.sharedElements.run(root: self.rootView, duration: duration, elements: {
+                var result: [(String, NSView)] = []
+                func visit(_ view: NSView) {
+                    if let attrs = self.bindings.object(forKey: view)?.forProperty("attrs"), attrs.isObject,
+                       let match = attrs.forProperty("data-shared-element"), match.isString {
+                        result.append((match.toString(), view))
+                    }
+                    for child in view.subviews { visit(child) }
+                }
+                if let root = self.rootView { visit(root) }
+                return result
+            }, update: {
+                update.call(withArguments: [])
+                self.relayout()
+            }, done: { done.call(withArguments: []) })
+        }
     }
 
     // MARK: - Public API
@@ -766,7 +786,11 @@ class NativeViewRenderer {
         let radius = parsePx(style["border-radius"])
         if let decoration = (view as? FlippedView)?.decoration ?? (view as? StyledTextField)?.decoration ?? (view as? StyledTextareaScrollView)?.decoration { decoration.apply(style) }
         else { view.layer?.cornerRadius = min(max(0, radius), max(0, min(view.bounds.width, view.bounds.height) / 2)) }
-        view.alphaValue = CGFloat(Double(style["opacity"] ?? "1") ?? 1)
+        let opacity = CGFloat(Double(style["opacity"] ?? "1") ?? 1)
+        if let shared = view as? FlippedView, shared.sharedElementOpacity != nil {
+            shared.sharedElementOpacity = opacity
+            view.alphaValue = 0
+        } else { view.alphaValue = opacity }
         view.isHidden = style["display"] == "none" || style["visibility"] == "hidden" || view.superview is NativeFloatingPlaceholder
         (view as? FlippedView)?.animation.apply(style)
     }

@@ -1,6 +1,6 @@
-import { computed, ref, vm } from "@timeless/timeless";
+import { computed, ref, transitionSharedElements, vm } from "@timeless/timeless";
 
-export function TransitionPageModel() {
+export function TransitionPageModel({ onOpenDetail = () => {}, onReturnToCards = () => {} } = {}) {
   const effects = [
     {
       key: "fade",
@@ -41,6 +41,10 @@ export function TransitionPageModel() {
       }),
     };
   });
+  const sharedExpanded = ref(false);
+  function setSharedExpanded(value, duration = 500) {
+    return transitionSharedElements(() => sharedExpanded.as(value), { duration });
+  }
   const base =
     "rounded-lg tt-bg-primary p-4 text-sm tt-text-primary-foreground";
   const stickyClass = ref(base);
@@ -59,6 +63,12 @@ export function TransitionPageModel() {
   }
   return {
     effects,
+    openDetail: new vm.ButtonCore({ onClick: onOpenDetail }),
+    returnToCards: new vm.ButtonCore({ variant: "outline", onClick: onReturnToCards }),
+    sharedExpanded,
+    setSharedExpanded,
+    openShared: new vm.ButtonCore({ onClick: () => setSharedExpanded(true) }),
+    closeShared: new vm.ButtonCore({ variant: "outline", onClick: () => setSharedExpanded(false) }),
     stickyClass,
     stickyStatus: computed(
       stickyState,
@@ -76,6 +86,7 @@ export function TransitionPageModel() {
       hideSticky.disable();
     },
     dismiss() {
+      void setSharedExpanded(false, 0);
       effects.forEach(({ presence }) => presence.reset());
       restore();
     },

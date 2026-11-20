@@ -5,10 +5,13 @@ import {
   batchNativeStyles,
   bindNativeStyleRoot,
   clearNativeLayout,
+  flushNativeStyles,
   detachNativeStyles,
   refreshNativeStyles,
   invalidateNativeStyles,
 } from "../stylesheet";
+
+declare const __nativeBridge_transitionSharedElements: ((update: () => void, duration: number, done: () => void) => void) | undefined;
 
 declare const __nativeBridge_render: (tree: any) => void;
 declare const __nativeBridge_relayout: (() => void) | undefined;
@@ -354,4 +357,18 @@ export function render(elm: TimelessElement) {
   return;
 }
 
-setPlatform({ ...getPlatform(), windows: nativeWindowHost(), addEventListener: addNativeEventListener, patchBodyStyle() {} });
+setPlatform({ ...getPlatform(),
+  transitionSharedElements(update, { duration }) {
+    if (typeof __nativeBridge_transitionSharedElements !== "function") {
+      update();
+      return Promise.resolve();
+    }
+    return new Promise<void>((resolve, reject) => {
+      let failed = false;
+      __nativeBridge_transitionSharedElements(() => {
+        try { update(); flushNativeStyles(); clearNativeLayout(); }
+        catch (error) { failed = true; reject(error); }
+      }, duration, () => { if (!failed) resolve(); });
+    });
+  },
+  windows: nativeWindowHost(), addEventListener: addNativeEventListener, patchBodyStyle() {} });

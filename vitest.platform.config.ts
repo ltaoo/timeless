@@ -52,6 +52,7 @@ export default defineConfig({
       "packages/provider-macos/src/__tests__/*.test.ts",
       "packages/timeless-dom/src/__tests__/html.test.ts",
       "packages/timeless-dom/src/__tests__/floating.test.ts",
+      "packages/timeless-dom/src/__tests__/shared-element.test.ts",
       "packages/timeless-dom/src/__tests__/hydration.test.ts",
       "packages/timeless-dom/src/__tests__/text-range.test.ts",
       "packages/timeless-ssr/src/__tests__/render-to-string.test.ts",

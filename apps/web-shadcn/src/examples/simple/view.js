@@ -5,6 +5,7 @@ import { ButtonPageView } from "./pages/buttons-view.js";
 import { FormPageView } from "./pages/forms-view.js";
 import { FloatingPageView } from "./pages/floating-view.js";
 import { TransitionPageView } from "./pages/transition-view.js";
+import { SharedDetailPageView } from "./pages/shared-detail-view.js";
 import {
   NavigationComponentsView,
   DisplayComponentsView,
@@ -27,6 +28,7 @@ export function SimplePageView(model) {
     data_entry: () => FormPageView(model.form),
     floating: () => FloatingPageView(model.floating),
     transition: () => TransitionPageView(model.transition),
+    shared_detail: () => SharedDetailPageView(model.transition),
     navigation: () => NavigationComponentsView(model.components),
     data_display: () => DisplayComponentsView(model.components),
     layout: () => LayoutPageView(),
@@ -237,7 +239,7 @@ export function SimplePageView(model) {
                           attributes: { n: "route-outlet", role: "main" },
                         },
                         // shortcut: Keep these small pages mounted; add route caching when the gallery grows.
-                        model.pages.map((page) =>
+                        model.routePages.map((page) =>
                           View(
                             {
                               class: page.pageClass,

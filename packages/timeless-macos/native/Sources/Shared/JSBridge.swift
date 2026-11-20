@@ -79,6 +79,7 @@ class JSBridge {
 
     /// Called when JS requests relayout after HMR patch.
     var onRelayout: (() -> Void)?
+    var onSharedElementTransition: ((JSValue, Double, JSValue) -> Void)?
 
     var prefersDarkMode: (() -> Bool)?
     var onDarkModeChange: ((Bool) -> Void)?
@@ -99,6 +100,11 @@ class JSBridge {
         setupNativeHMR()
         setupRenderBridge()
         setupRelayoutBridge()
+        let transition: @convention(block) (JSValue, Double, JSValue) -> Void = { [weak self] update, duration, done in
+            if let handler = self?.onSharedElementTransition { handler(update, duration, done) }
+            else { update.call(withArguments: []); done.call(withArguments: []) }
+        }
+        ctx.setObject(transition, forKeyedSubscript: "__nativeBridge_transitionSharedElements" as NSString)
         setupAppearanceBridge()
         if let windowContext = windowContext, let manager = windowManager {
             ctx.setObject(windowContext, forKeyedSubscript: "__timelessWindow" as NSString)

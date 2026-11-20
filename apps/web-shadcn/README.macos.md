@@ -63,6 +63,18 @@ TIMELESS_MACOS_TEST_BUNDLE="$PWD/apps/web-shadcn/dist/macos/app.js" \
   swift test --package-path packages/timeless-macos/native --filter 'SharedMenuTests|NativeIconTests'
 ```
 
+## 跨页面共享元素
+
+「过渡动画」顶部的「共享元素 / 跨页面」提供一个卡片入口。点击「打开详情页」
+会从 `/home/transition` 导航到独立的 `/home/transition/detail`，由
+`pages/shared-detail-view.js` 渲染详情；封面和 Timeless 标题分别过渡到详情中的位置。
+「返回卡片页」、工具栏后退和前进都会播放同一组共享过渡，离开这两个页面时清理快照。
+原来的「共享元素 / 卡片展开」继续演示单个页面内的状态切换。
+
+导航继续使用现有内存历史；两个页面按既有策略缓存，只显示当前页面，不修改浏览器地址栏。
+路由更新由 Model 包在 `transitionSharedElements` 内，View 仅声明匹配的 `SharedElement`。
+Web 和 macOS 共用这些页面；macOS 使用 AppKit 快照和 Core Animation。
+
 ## 过渡动画与最后一帧
 
 左侧「过渡动画」参考 `src/pages/home/sections.feedback.js`，复用现有 `ui.Transition` 与 shadcn 的 `tt-animate-*` 样式，演示淡入淡出、底部 / 右侧滑入和缩放。状态由 `pages/transition-model.js` 维护。Transition 等收到自身的 `animationend` 后再卸载退场内容，300ms 动画不会被旧的 150ms 兜底计时器截断；切换路由会重置示例。

@@ -65,29 +65,40 @@ export function batchNativeStyles<T>(build: () => T): T {
   } finally {
     batch_depth -= 1;
     if (!batch_depth) {
-      const depth = (node: StyleNode) => {
-        let value = 0;
-        while (node.parentNode) {
-          value++;
-          node = node.parentNode;
-        }
-        return value;
-      };
-      const roots = [...pending_styles]
-        .filter(([node]) => {
-          let parent = node.parentNode;
-          while (parent) {
-            if (pending_styles.get(parent)) return false;
-            parent = parent.parentNode;
-          }
-          return true;
-        })
-        .sort(([left], [right]) => depth(left) - depth(right));
-      pending_styles.clear();
-      const pass = { visited: new Set<StyleNode>(), forced: new Map(roots) };
-      for (const [root, cascade] of roots)
-        refreshNativeStyles(root, cascade, pass);
+      flushNativeStyles();
     }
+  }
+}
+
+/** Resolve queued styles before a shared-element snapshot, including inside an event batch. */
+export function flushNativeStyles() {
+  const previous_depth = batch_depth;
+  batch_depth = 0;
+  try {
+    const depth = (node: StyleNode) => {
+      let value = 0;
+      while (node.parentNode) {
+        value++;
+        node = node.parentNode;
+      }
+      return value;
+    };
+    const roots = [...pending_styles]
+      .filter(([node]) => {
+        let parent = node.parentNode;
+        while (parent) {
+          if (pending_styles.get(parent)) return false;
+          parent = parent.parentNode;
+        }
+        return true;
+      })
+      .sort(([left], [right]) => depth(left) - depth(right));
+    pending_styles.clear();
+    const pass = { visited: new Set<StyleNode>(), forced: new Map(roots) };
+    for (const [root, cascade] of roots)
+      refreshNativeStyles(root, cascade, pass);
+  } finally {
+    batch_depth = previous_depth;
   }
 }
 
