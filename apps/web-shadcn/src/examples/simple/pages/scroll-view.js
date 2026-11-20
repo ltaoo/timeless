@@ -14,14 +14,14 @@ export function ScrollPageView(model) {
       ),
       ScrollView(
         {
-          style: { height: 120, flexShrink: 0 },
+          style: { height: "120px", "flex-shrink": 0 },
           attributes: { n: "scroll-example", "aria-label": "双向滚动示例" },
           onScroll: model.onScroll,
         },
         [
           View(
             {
-              style: { width: 1000, height: 220, flexShrink: 0 },
+              style: { width: "1000px", height: "220px", "flex-shrink": 0 },
               class: "tt-bg-muted p-4",
               attributes: { n: "scroll-example-content" },
             },
@@ -73,14 +73,14 @@ export function ScrollPageView(model) {
         itemHeight: model.itemHeight,
         size: 6,
         buffer: 2,
-        style: { height: 288, flexShrink: 0 },
+        style: { height: "288px", "flex-shrink": 0 },
         attributes: { n: "virtual-list", "aria-label": "一万条项目" },
         onMounted: (event) => model.attachList(event.target),
         onScroll: model.onListScroll,
         render: (item) =>
           View(
             {
-              style: { height: model.itemHeight },
+              style: { height: `${model.itemHeight}px` },
               class:
                 "flex flex-row items-center border-b tt-border-border px-4",
               attributes: { n: "virtual-list-item" },
