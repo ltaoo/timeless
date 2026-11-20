@@ -676,6 +676,38 @@ assert.equal(find(root, "tree-scroll"), undefined);
 assert.match(text("tree-empty"), /没有匹配的节点/);
 click("tree-reset");
 assert.equal(node("tree-scroll").rowCount, 10);
+click("nav-workflow");
+assert.equal(text("route-path"), "/home/workflow");
+const flowNode = (id) =>
+  all(node("workflow-canvas")).find(
+    (item) => item.attrs?.["data-flow-node-id"] === id,
+  );
+const triggerNode = flowNode("trigger");
+assert.ok(triggerNode, "Flow nodes render on native");
+assert.equal(triggerNode.style.left, "24px");
+assert.equal(triggerNode.style.top, "160px");
+triggerNode._dispatchNativeEvent("pointerdown", {
+  clientX: 100,
+  clientY: 160,
+  button: 0,
+});
+triggerNode._dispatchNativeEvent("pointermove", {
+  clientX: 180,
+  clientY: 220,
+  button: 0,
+  pointerId: 1,
+});
+flush();
+assert.equal(triggerNode.style.left, "104px", "Pointer move drags the node");
+assert.equal(triggerNode.style.top, "220px");
+triggerNode._dispatchNativeEvent("pointerup", {
+  clientX: 180,
+  clientY: 220,
+  button: 0,
+});
+flush();
+assert.match(text("workflow-status"), /trigger · x=104 y=220/);
+assert.deepEqual(errors, []);
 click("nav-article");
 const article = node("article-content");
 assert.match(article.richText.text, /HTML 解析后渲染/);

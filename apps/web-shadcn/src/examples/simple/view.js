@@ -15,6 +15,7 @@ import { TablePageView } from "./pages/table-view.js";
 import { ScrollPageView } from "./pages/scroll-view.js";
 import { ArticlePageView } from "./pages/article-view.js";
 import { TreePageView } from "./pages/tree-view.js";
+import { WorkflowPageView } from "./pages/flow-view.js";
 import {
   StorageExampleView,
   HttpExampleView,
@@ -35,6 +36,7 @@ export function SimplePageView(model) {
     table: () => TablePageView(model.table),
     scroll: () => ScrollPageView(model.scroll),
     tree: () => TreePageView(model.tree),
+    workflow: () => WorkflowPageView(model.workflow),
     article: () => ArticlePageView(model.article),
     storage: () => StorageExampleView(model.providers.storage),
     http: () => HttpExampleView(model.providers.http),

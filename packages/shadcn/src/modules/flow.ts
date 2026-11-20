@@ -36,6 +36,16 @@ export interface FlowViewProps extends ViewProps {
   nodesConnectable?: boolean;
 }
 
+// Native pointer events expose `clientX` / `clientY` like the browser ones;
+// fall back to 0 so a malformed event cannot put a node at NaN.
+function pointerX(event: any): number {
+  return Number(event?.clientX ?? 0);
+}
+
+function pointerY(event: any): number {
+  return Number(event?.clientY ?? 0);
+}
+
 const handlePositions: Record<string, { left: string; top: string }> = {
   left: { left: "0", top: "50%" },
   right: { left: "100%", top: "50%" },
@@ -219,6 +229,13 @@ export function FlowNodeView(props: FlowNodeViewProps) {
   const target_handlers_ = refarr([]);
   const source_handlers_ = refarr([]);
   const execution_ = refobj(node$.execution);
+  // Position is updated from pointer moves, which only emit PositionChange.
+  // Keeping it in its own ref lets the style follow dragging on every host.
+  const position_ = refobj({ ...node$.position });
+
+  const off_position = node$.onPositionChange((v) => {
+    position_.as(v);
+  });
 
   const off_state = node$.onStateChange((v) => {
     state_.as(v);
@@ -284,10 +301,14 @@ export function FlowNodeView(props: FlowNodeViewProps) {
         statusColors[execution_.value.status] || statusColors.pending,
         cls,
       ]),
-      style: computed(state_, (t) => ({
-        left: `${t.position.x}px`,
-        top: `${t.position.y}px`,
+      style: computed(position_, (p) => ({
+        left: `${p.x}px`,
+        top: `${p.y}px`,
       })),
+      attributes: {
+        ...((rest as { attributes?: Record<string, string> }).attributes ?? {}),
+        "data-flow-node-id": node$.id,
+      },
       onMouseEnter() {
         cancelHide();
         node$.setHovering(true);
@@ -302,44 +323,45 @@ export function FlowNodeView(props: FlowNodeViewProps) {
         e.stopPropagation();
         node$.doubleClick();
       },
-      onMouseDown(e: MouseEvent) {
-        if (e.button !== 0) return;
-        e.stopPropagation();
-        e.preventDefault();
-
-        const $elm = e.currentTarget as HTMLElement;
-        node$.pointerDown(e.clientX, e.clientY);
-
-        const handleMove = (moveEvent: MouseEvent) => {
-          node$.pointerMove(moveEvent.clientX, moveEvent.clientY);
-          $elm.style.left = `${node$.position.x}px`;
-          $elm.style.top = `${node$.position.y}px`;
-          node$.canvas$?.refreshEdgesPosition();
-        };
-
-        const handleUp = (upEvent: MouseEvent) => {
-          node$.pointerUp(upEvent.clientX, upEvent.clientY);
-          document.removeEventListener("mousemove", handleMove);
-          document.removeEventListener("mouseup", handleUp);
-        };
-
-        document.addEventListener("mousemove", handleMove);
-        document.addEventListener("mouseup", handleUp);
+      onPointerDown(event: PointerEvent) {
+        if (event.button !== undefined && event.button !== 0) return;
+        event.stopPropagation();
+        event.preventDefault?.();
+        // On the DOM this keeps pointermove/up flowing to the node even when the
+        // cursor outruns it; native hosts have no pointer capture method.
+        (event.currentTarget as any)?.setPointerCapture?.(event.pointerId);
+        node$.pointerDown(pointerX(event), pointerY(event));
+      },
+      onPointerMove(event: PointerEvent) {
+        node$.pointerMove(pointerX(event), pointerY(event));
+        node$.canvas$?.refreshEdgesPosition();
+      },
+      onPointerUp(event: PointerEvent) {
+        (event.currentTarget as any)?.releasePointerCapture?.(event.pointerId);
+        node$.pointerUp(pointerX(event), pointerY(event));
+        node$.canvas$?.refreshEdgesPosition();
       },
       onMounted(e) {
-        const $elm = e.target.get$elm();
-        const rect = $elm.getBoundingClientRect();
+        // `get$elm` exists on the DOM wrapper; native mounts pass the host node
+        // directly. Measure through `getBoundingClientRect`, which both expose.
+        const target = e.target as any;
+        const $elm = target?.get$elm?.() ?? target;
+        const rect = $elm?.getBoundingClientRect?.() ?? {
+          width: 0,
+          height: 0,
+        };
         node$.handleMounted({
           data: {
-            x: $elm.offsetLeft,
-            y: $elm.offsetTop,
-            width: rect.width,
-            height: rect.height,
+            x: node$.position.x,
+            y: node$.position.y,
+            width: rect.width ?? 0,
+            height: rect.height ?? 0,
           },
         });
       },
       onUnmounted() {
         off_state();
+        off_position();
         cancelHide();
         rest.onUnmounted?.();
       },
@@ -498,7 +520,12 @@ function FlowConnectingLine(props: ViewProps & { store: vm.FlowCanvasModel }) {
   let visible_ = ref(false);
   let path_ = ref("");
 
-  window.flowConnectingLineUpdate = (newPath: string, visible: boolean) => {
+  // Native hosts have no `window`; keep the hook on `globalThis` so the canvas
+  // can drive it on web without breaking rendering on native.
+  (globalThis as any).flowConnectingLineUpdate = (
+    newPath: string,
+    visible: boolean,
+  ) => {
     path_.as(newPath);
     visible_.as(visible);
   };
@@ -761,7 +788,8 @@ export function FlowCanvasView(props: FlowViewProps, children?: ViewChildren) {
   let onDragUp: (() => void) | null = null;
 
   const updateCanvasTransform = () => {
-    if (!$canvas) return;
+    // Native hosts keep layout in Yoga; only the DOM wrapper exposes `.style`.
+    if (!$canvas?.style) return;
     const v = store.viewport;
     $canvas.style.transform = `translate(${v.x}px, ${v.y}px) scale(${v.zoom})`;
   };
@@ -781,7 +809,8 @@ export function FlowCanvasView(props: FlowViewProps, children?: ViewChildren) {
       ]),
       style: sty,
       onMounted(event) {
-        $root = event.target.get$elm();
+        const target = event.target as any;
+        $root = target?.get$elm?.() ?? target;
 
         onWheel = function (e: WheelEvent) {
           e.preventDefault();
@@ -808,7 +837,12 @@ export function FlowCanvasView(props: FlowViewProps, children?: ViewChildren) {
           store.setViewport({ x: newX, y: newY, zoom: newZoom });
         };
 
-        $root.addEventListener("wheel", onWheel, { passive: false });
+        if (typeof $root?.addEventListener === "function") {
+          $root.addEventListener("wheel", onWheel, { passive: false });
+        } else {
+          // Native hosts drive zoom/pan through the model, not DOM wheel events.
+          onWheel = null;
+        }
       },
       onUnmounted() {
         off_nodes();
@@ -816,12 +850,15 @@ export function FlowCanvasView(props: FlowViewProps, children?: ViewChildren) {
         off_viewport();
         off_viewport_transform();
         if ($root && onWheel) $root.removeEventListener("wheel", onWheel);
-        if (onDragMove) document.removeEventListener("mousemove", onDragMove);
-        if (onDragUp) document.removeEventListener("mouseup", onDragUp);
+        // Native hosts have no `document`; panning is a web-only enhancement.
+        if (typeof document !== "undefined") {
+          if (onDragMove) document.removeEventListener("mousemove", onDragMove);
+          if (onDragUp) document.removeEventListener("mouseup", onDragUp);
+          document.body.style.cursor = "";
+        }
         onWheel = null;
         onDragMove = null;
         onDragUp = null;
-        document.body.style.cursor = "";
         rest.onUnmounted?.();
       },
       onMouseDown(e: MouseEvent) {
@@ -879,7 +916,8 @@ export function FlowCanvasView(props: FlowViewProps, children?: ViewChildren) {
             "transform-origin": "0 0",
           },
           onMounted(event) {
-            $canvas = event.target.get$elm();
+            const target = event.target as any;
+            $canvas = target?.get$elm?.() ?? target;
           },
           onMouseMove(e: MouseEvent) {
             if (window.flowConnecting) {

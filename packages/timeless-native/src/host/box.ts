@@ -253,6 +253,9 @@ export function HostElement(props: {
       if (events.onPointerDown) {
         $elm.listeners.pointerdown = events.onPointerDown;
       }
+      if (events.onPointerMove) {
+        $elm.listeners.pointermove = events.onPointerMove;
+      }
       if (events.onPointerUp) {
         $elm.listeners.pointerup = events.onPointerUp;
       }

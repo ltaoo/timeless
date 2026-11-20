@@ -8,6 +8,7 @@ import { TablePageModel } from "./pages/table-model.js";
 import { ScrollPageModel } from "./pages/scroll-model.js";
 import { ArticlePageModel } from "./pages/article-model.js";
 import { TreePageModel } from "./pages/tree-model.js";
+import { WorkflowPageModel } from "./pages/flow-model.js";
 
 const PAGES = [
   { key: "overview", title: "概览", path: "/home/overview", icon: "house" },
@@ -45,6 +46,12 @@ const PAGES = [
   { key: "table", title: "表格与分页", path: "/home/table", icon: "list" },
   { key: "article", title: "Article 富文本", path: "/home/article", icon: "file-text" },
   { key: "tree", title: "树形组件", path: "/home/tree", icon: "list" },
+  {
+    key: "workflow",
+    title: "Workflow 工作流",
+    path: "/home/workflow",
+    icon: "git-branch",
+  },
   {
     key: "scroll",
     title: "滚动与虚拟列表",
@@ -100,6 +107,7 @@ export function SimplePageModel({
     onReturnToCards: () => go(-1),
   });
   const tree = TreePageModel();
+  const workflow = WorkflowPageModel();
   const article = ArticlePageModel();
   const { routes } = kit.buildRoutes(
     Object.fromEntries(
@@ -151,6 +159,7 @@ export function SimplePageModel({
     floating.dismiss();
     transition.dismiss();
     tree.dismiss();
+    workflow.dismiss();
     article.dismiss();
     providers?.dismiss();
     navigation.as(state);
@@ -225,6 +234,7 @@ export function SimplePageModel({
     tree,
     article,
     transition,
+    workflow,
     providers,
     back,
     forward,
@@ -249,6 +259,7 @@ export function SimplePageModel({
       components.destroy();
       transition.destroy();
       tree.destroy();
+      workflow.dismiss();
       article.destroy();
       providers?.destroy();
     },
