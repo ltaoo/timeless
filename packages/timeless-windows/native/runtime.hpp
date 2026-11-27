@@ -30,13 +30,7 @@ private:
 };
 
 class Runtime;
-struct Node {
-  Node(Runtime *owner, JSContext *context, JSValue object);
-  ~Node();
-  Runtime *owner;
-  Value object;
-  YGNodeRef layout;
-  int id = 0;
+struct NodeSnapshot {
   std::string type, name, text, placeholder;
   struct TextSpan {
     uint32_t start, end;
@@ -46,8 +40,6 @@ struct Node {
   };
   std::vector<TextSpan> text_spans;
   std::unordered_map<std::string, std::string> style, attributes;
-  std::vector<std::unique_ptr<Node>> children;
-  Node *parent = nullptr;
   bool disabled = false;
   bool open = true, modal = false;
   std::string kind, side, align, drawer_side, svg, src;
@@ -55,8 +47,6 @@ struct Node {
   bool virtual_anchor = false;
   float anchor_x = 0, anchor_y = 0, anchor_width = 0, anchor_height = 0;
   float offset = 8, cross_offset = 0;
-  bool animated = false;
-  float animation_opacity = 1, translate_x = 0, translate_y = 0, scale_x = 1, scale_y = 1;
   std::vector<float> grid_columns;
   int grid_count = 0;
   bool clickable = false;
@@ -65,13 +55,35 @@ struct Node {
   struct Option {
     std::string value, label;
     bool disabled;
+    bool operator==(const Option &) const = default;
   };
   std::vector<Option> options;
+  std::string horizontal = "auto", vertical = "auto";
+  bool operator==(const NodeSnapshot &) const = default;
+};
+
+struct NodeGeometry {
   float scroll_x = 0, scroll_y = 0, content_width = 0, content_height = 0;
   float client_width = 0, client_height = 0;
   bool horizontal_bar = false, vertical_bar = false;
-  std::string horizontal = "auto", vertical = "auto";
   float x = 0, y = 0, width = 0, height = 0;
+  bool operator==(const NodeGeometry &) const = default;
+};
+
+struct Node : NodeSnapshot, NodeGeometry {
+  Node(Runtime *owner, JSContext *context, JSValue object);
+  ~Node();
+  Runtime *owner;
+  Value object;
+  YGNodeRef layout;
+  int id = 0;
+  uint64_t paint_revision = 0;
+  std::vector<std::unique_ptr<Node>> children;
+  Node *parent = nullptr;
+  bool animated = false;
+  float animation_opacity = 1, translate_x = 0, translate_y = 0, scale_x = 1, scale_y = 1;
+  struct Measurement { float width; YGMeasureMode width_mode, height_mode; YGSize size; };
+  std::vector<Measurement> measurements;
   std::string property(const std::string &name,
                        const std::string &fallback = "") const;
   float number(const std::string &name, float fallback = 0) const;
@@ -96,7 +108,7 @@ public:
                 const std::string &filename = "app.js");
   void pump();
   bool update(float width, float height);
-  void request_update() { dirty_ = true; }
+  void request_update() { dirty_ = external_update_ = true; }
   std::optional<std::chrono::milliseconds> next_wake_delay() const;
   void state(int id, const std::string &name, bool value);
   bool event(int id, const std::string &name, const std::string &key = "", int modifiers = 0);
@@ -115,6 +127,8 @@ public:
   Node *root() const { return root_.get(); }
   JSContext *context() const { return context_; }
   std::function<YGSize(const Node &, float)> measure;
+  size_t parsed_nodes = 0, layout_passes = 0;
+  bool force_repaint = true;
   std::function<void(int, bool)> focus_control;
   std::function<void(int)> pick_files;
   bool reduce_motion = false;
@@ -144,9 +158,15 @@ private:
   std::unordered_map<int, Animation> animations_;
   int next_node_ = 1, next_timer_ = 1;
   bool dirty_ = false;
+  bool tracked_ = false;
+  bool external_update_ = true;
+  uint64_t paint_revision_ = 0;
+  const std::unordered_map<int, Node *> *previous_nodes_ = nullptr;
+  std::unordered_map<int, int> pending_updates_;
   float width_ = 0, height_ = 0;
   Clock::time_point deadline_;
-  std::unique_ptr<Node> parse(JSValueConst object, Node *parent, int depth);
+  std::unique_ptr<Node> parse(JSValueConst object, Node *parent, int depth, bool shallow = false);
+  std::unique_ptr<Node> retain(std::unique_ptr<Node> previous, std::unique_ptr<Node> next, Node *parent);
   bool call(JSValueConst object, const char *name, int argc,
             JSValueConst *argv);
   Value invoke(JSValueConst object, const char *name, int argc = 0,
@@ -162,6 +182,7 @@ private:
   void scroll_event(Node &node, float x, float y);
   static JSValue render(JSContext *, JSValueConst, int, JSValueConst *);
   static JSValue invalidate(JSContext *, JSValueConst, int, JSValueConst *);
+  static JSValue notify_update(JSContext *, JSValueConst, int, JSValueConst *);
   static JSValue log(JSContext *, JSValueConst, int, JSValueConst *);
   static JSValue schedule(JSContext *, JSValueConst, int, JSValueConst *, int);
   static JSValue cancel(JSContext *, JSValueConst, int, JSValueConst *);

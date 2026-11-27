@@ -14,7 +14,7 @@ final class DateRangePerformanceTests: XCTestCase {
         let root = controller.view
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
         func find(_ name: String) throws -> FlippedView {
-            try XCTUnwrap(all(root).first { $0.identifier?.rawValue == name } as? FlippedView, name)
+            try XCTUnwrap(all(root).compactMap { $0 as? FlippedView }.first { $0.identifier?.rawValue == name }, name)
         }
         RunLoop.main.run(until: Date().addingTimeInterval(0.05))
         XCTAssertTrue(try find("nav-data_entry").accessibilityPerformPress())
@@ -28,8 +28,11 @@ final class DateRangePerformanceTests: XCTestCase {
         }
         let surface = try find("form-dates")
         XCTAssertTrue(surface.jsNode?.forProperty("listeners")?.forProperty("dismiss")?.isObject == true)
+        XCTAssertFalse(all(surface).contains { ($0 as? FlippedView)?.jsNode?.forProperty("attrs")?.hasProperty("data-date") == true }, "Closed calendars defer native day controls")
+        XCTAssertTrue(trigger.accessibilityPerformPress())
         let days = all(surface).filter { ($0 as? FlippedView)?.jsNode?.forProperty("attrs")?.hasProperty("data-date") == true }
         XCTAssertGreaterThanOrEqual(days.count, 56)
+        XCTAssertTrue(trigger.accessibilityPerformPress())
         let context = try XCTUnwrap(trigger.jsNode?.context)
         context.evaluateScript("""
             globalThis.calendarStyles = 0;

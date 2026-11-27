@@ -27,9 +27,11 @@ describe("native floating surfaces", () => {
     tooltip.onMounted({ target: tooltip.$elm });
     vi.runAllTimers();
     expect(relayout).not.toHaveBeenCalled();
+    const revision = dom._nativeSubtreeRevision;
     visible.as(true);
     vi.runAllTimers();
     expect(floating(dom).open).toBe(true);
+    expect(dom._nativeSubtreeRevision).toBeGreaterThan(revision);
     expect(relayout).toHaveBeenCalledTimes(1);
     vnode.setVisible(true);
     vi.runAllTimers();
@@ -63,6 +65,33 @@ describe("native floating surfaces", () => {
     open.as(false);
     open.as(true);
     expect(dom.open).toBe(false);
+  });
+
+  it("defers inherited styles in closed surfaces and resolves the latest theme before opening", () => {
+    registerNativeStyleSheet("floating-test", [
+      { classes: ["light"], states: [], style: { color: "#111" } },
+      { classes: ["dark"], states: [], style: { color: "#eee" } },
+    ]);
+    const open = ref(false);
+    const modal = Modal({ open, attributes: { n: "deferred-modal" } }, [
+      View({ attributes: { n: "deferred-content" } }, ["Content"]),
+    ]);
+    const root = View({ class: "light", attributes: { n: "theme-root" } }, [modal]);
+    const { dom } = buildAndRender(root);
+    root.onMounted({ target: root.$elm });
+    const popup = floating(dom);
+    const content = popup.children[0];
+    const previous = content.style.color;
+    root.$elm.setStyleSet(["dark"]);
+    expect(content.style.color).toBe(previous);
+    open.as(true);
+    expect(content.style.color).toBe("#eee");
+    open.as(false);
+    root.$elm.setStyleSet(["light"]);
+    expect(content.style.color).toBe("#eee");
+    open.as(true);
+    expect(content.style.color).toBe("#111");
+    root.onUnmounted();
   });
 
   it("keeps an anchored Popover separate from its trigger, with placement metadata", () => {

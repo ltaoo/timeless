@@ -215,6 +215,9 @@ class Window {
     int clip_width = 0, clip_height = 0, clip_radius = -1;
     COLORREF background_color = 0;
     std::vector<std::string> option_signature;
+    std::optional<std::string> accessible_name, placeholder;
+    std::optional<bool> readonly, password;
+    std::optional<uint64_t> painted_revision;
     HWND backdrop = nullptr;
     ~Control() {
       if (backdrop && IsWindow(backdrop)) DestroyWindow(backdrop);
@@ -227,6 +230,7 @@ class Window {
     }
   };
   timeless::Runtime runtime_;
+  std::optional<uint64_t> painted_revision_;
   WindowSettings settings_;
   ApplicationWindows *application_ = nullptr;
   bool initialized_ = false;
@@ -804,6 +808,7 @@ class Window {
           throw std::runtime_error("Cannot subclass Windows control");
       }
       auto &control = *entry;
+      bool repaint = runtime_.force_repaint || control.painted_revision != node.paint_revision;
       if (floating && node.modal) {
         if (!control.backdrop) {
           control.backdrop = CreateWindowExW(WS_EX_LAYERED | WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW, L"STATIC", L"",
@@ -823,17 +828,21 @@ class Window {
       auto label = node.attributes.count("aria-label")
                        ? node.attributes.at("aria-label")
                        : node.content();
-      if (accessibility_)
-        accessibility_->SetHwndPropStr(control.window, OBJID_CLIENT,
+      if (accessibility_ && control.accessible_name != label) {
+        if (SUCCEEDED(accessibility_->SetHwndPropStr(control.window, OBJID_CLIENT,
                                        CHILDID_SELF, PROPID_ACC_NAME,
-                                       wide(label).c_str());
-      EnableWindow(control.window, !node.disabled);
+                                       wide(label).c_str())))
+          control.accessible_name = label;
+      }
+      if (!!IsWindowEnabled(control.window) != !node.disabled)
+        EnableWindow(control.window, !node.disabled);
       if (node.attributes.count("tabindex")) {
         auto style = GetWindowLongPtrW(control.window, GWL_STYLE);
-        SetWindowLongPtrW(control.window, GWL_STYLE,
-          node.attributes.at("tabindex") == "-1" ? style & ~WS_TABSTOP : style | WS_TABSTOP);
+        auto next = node.attributes.at("tabindex") == "-1" ? style & ~WS_TABSTOP : style | WS_TABSTOP;
+        if (style != next) SetWindowLongPtrW(control.window, GWL_STYLE, next);
       }
-      ShowWindow(control.window, node.hidden() ? SW_HIDE : SW_SHOWNA);
+      if (!(GetWindowLongPtrW(control.window, GWL_STYLE) & WS_VISIBLE))
+        ShowWindow(control.window, SW_SHOWNA);
       auto value =
           wide(node.button() ? label : static_text || focusable ? node.content() : node.text);
       if (!select && !scroll && window_text(control.window) != value)
@@ -841,19 +850,27 @@ class Window {
       // shortcut: EDIT paints its own text; replace it when exact CSS text
       // effects are required.
       if (node.input()) {
-        SendMessageW(control.window, EM_SETCUEBANNER, TRUE,
+        if (control.placeholder != node.placeholder) {
+          SendMessageW(control.window, EM_SETCUEBANNER, TRUE,
                      reinterpret_cast<LPARAM>(wide(node.placeholder).c_str()));
-        SendMessageW(control.window, EM_SETREADONLY,
-                     node.attributes.count("readonly") != 0, 0);
-        SendMessageW(control.window, EM_SETPASSWORDCHAR,
-                     node.attributes["type"] == "password" ? 0x2022 : 0, 0);
+          control.placeholder = node.placeholder;
+        }
+        bool readonly = node.attributes.count("readonly") != 0;
+        if (control.readonly != readonly) {
+          SendMessageW(control.window, EM_SETREADONLY, readonly, 0);
+          control.readonly = readonly;
+        }
+        bool password = node.attributes.count("type") && node.attributes.at("type") == "password";
+        if (control.password != password) {
+          SendMessageW(control.window, EM_SETPASSWORDCHAR, password ? 0x2022 : 0, 0);
+          control.password = password;
+        }
       }
-      if (node.toggle())
-        SendMessageW(control.window, BM_SETCHECK,
-                     node.indeterminate ? BST_INDETERMINATE
-                     : node.checked     ? BST_CHECKED
-                                        : BST_UNCHECKED,
-                     0);
+      if (node.toggle()) {
+        auto state = node.indeterminate ? BST_INDETERMINATE : node.checked ? BST_CHECKED : BST_UNCHECKED;
+        if (SendMessageW(control.window, BM_GETCHECK, 0, 0) != state)
+          SendMessageW(control.window, BM_SETCHECK, state, 0);
+      }
       if (select) {
         std::vector<std::string> signature{node.placeholder};
         for (const auto &option : node.options) {
@@ -894,16 +911,17 @@ class Window {
             selected = static_cast<int>(i) + 1;
             break;
           }
-        SendMessageW(control.window, CB_SETCURSEL, selected, 0);
-        SendMessageW(control.window, CB_SETITEMHEIGHT, static_cast<WPARAM>(-1),
-                     std::max(1, static_cast<int>(node.height * scale_) - 6));
-        SendMessageW(control.window, CB_SETITEMHEIGHT, 0,
-                     std::max(1, static_cast<int>(28 * scale_)));
+        if (SendMessageW(control.window, CB_GETCURSEL, 0, 0) != selected)
+          SendMessageW(control.window, CB_SETCURSEL, selected, 0);
+        for (auto [index, height] : {std::pair{-1, std::max(1, static_cast<int>(node.height * scale_) - 6)}, {0, std::max(1, static_cast<int>(28 * scale_))}})
+          if (SendMessageW(control.window, CB_GETITEMHEIGHT, static_cast<WPARAM>(index), 0) != height)
+            SendMessageW(control.window, CB_SETITEMHEIGHT, static_cast<WPARAM>(index), height);
       }
       if (scroll) {
         for (int axis : {SB_HORZ, SB_VERT}) {
           bool shown = axis == SB_HORZ ? node.horizontal_bar : node.vertical_bar;
-          if (!shown) { ShowScrollBar(control.window, axis, FALSE); continue; }
+          bool was_shown = GetWindowLongPtrW(control.window, GWL_STYLE) & (axis == SB_HORZ ? WS_HSCROLL : WS_VSCROLL);
+          if (!shown) { if (was_shown) ShowScrollBar(control.window, axis, FALSE); continue; }
           SCROLLINFO info{sizeof(info), SIF_RANGE | SIF_PAGE | SIF_POS | SIF_DISABLENOSCROLL};
           info.nMax = std::max(0, static_cast<int>(std::ceil(
                                       axis == SB_HORZ ? node.content_width
@@ -913,8 +931,10 @@ class Window {
               0.f, axis == SB_HORZ ? node.client_width : node.client_height));
           info.nPos =
               static_cast<int>(axis == SB_HORZ ? node.scroll_x : node.scroll_y);
-          SetScrollInfo(control.window, axis, &info, TRUE);
-          ShowScrollBar(control.window, axis, TRUE);
+          SCROLLINFO previous_info{sizeof(previous_info), SIF_RANGE | SIF_PAGE | SIF_POS};
+          if (!GetScrollInfo(control.window, axis, &previous_info) || previous_info.nMin != info.nMin || previous_info.nMax != info.nMax || previous_info.nPage != info.nPage || previous_info.nPos != info.nPos)
+            SetScrollInfo(control.window, axis, &info, TRUE);
+          if (!was_shown) ShowScrollBar(control.window, axis, TRUE);
         }
       }
       int font_size = std::max(1, static_cast<int>(std::round(
@@ -935,6 +955,7 @@ class Window {
         control.font = font;
         control.font_size = font_size;
         control.font_weight = font_weight;
+        repaint = true;
       }
       auto bg = rgb(background(&node));
       if (!control.background || control.background_color != bg) {
@@ -942,6 +963,7 @@ class Window {
           DeleteObject(control.background);
         control.background = CreateSolidBrush(bg);
         control.background_color = bg;
+        repaint = true;
       }
       float x = node.x - (viewport ? viewport->x : 0),
             y = node.y - (viewport ? viewport->y : 0), width = node.width,
@@ -970,13 +992,20 @@ class Window {
       }
       // Keep tree order within each viewport for clipping and keyboard
       // traversal.
-      SetWindowPos(control.window,
-                   floating ? HWND_TOP : previous[parent] ? previous[parent] : HWND_TOP,
-                   static_cast<int>(std::round(x * scale_)) + origin.x,
-                   static_cast<int>(std::round(y * scale_)) + origin.y,
-                   std::max(1, static_cast<int>(std::round(width * scale_))),
-                   std::max(1, static_cast<int>(std::round(height * scale_))),
-                   SWP_NOACTIVATE);
+      int left = static_cast<int>(std::round(x * scale_)) + origin.x;
+      int top = static_cast<int>(std::round(y * scale_)) + origin.y;
+      int w = std::max(1, static_cast<int>(std::round(width * scale_)));
+      int h = std::max(1, static_cast<int>(std::round(height * scale_)));
+      RECT bounds{};
+      GetWindowRect(control.window, &bounds);
+      if (!floating) MapWindowPoints(HWND_DESKTOP, parent, reinterpret_cast<POINT *>(&bounds), 2);
+      HWND after = floating ? HWND_TOP : previous[parent] ? previous[parent] : HWND_TOP;
+      bool same_position = bounds.left == left && bounds.top == top;
+      bool same_size = bounds.right - bounds.left == w && bounds.bottom - bounds.top == h;
+      bool same_order = GetWindow(control.window, GW_HWNDPREV) == (after == HWND_TOP ? nullptr : after);
+      if (!same_position || !same_size || !same_order)
+        SetWindowPos(control.window, after, left, top, w, h, SWP_NOACTIVATE |
+          (same_position ? SWP_NOMOVE : 0) | (same_size ? SWP_NOSIZE : 0) | (same_order ? SWP_NOZORDER : 0));
       if (floating) {
         int w = std::max(1, static_cast<int>(std::round(width * scale_)));
         int h = std::max(1, static_cast<int>(std::round(height * scale_)));
@@ -991,7 +1020,10 @@ class Window {
         }
       }
       previous[parent] = control.window;
-      InvalidateRect(control.window, nullptr, FALSE);
+      if (repaint) {
+        InvalidateRect(control.window, nullptr, FALSE);
+        control.painted_revision = node.paint_revision;
+      }
     }
     if (select)
       return;
@@ -1854,7 +1886,10 @@ public:
         else
           ++it;
       }
-      InvalidateRect(window_, nullptr, FALSE);
+      if (runtime_.force_repaint || painted_revision_ != runtime_.root()->paint_revision) {
+        InvalidateRect(window_, nullptr, FALSE);
+        painted_revision_ = runtime_.root()->paint_revision;
+      }
       syncing_ = false;
       if (restore_target_ && !changing_focus_) {
         HWND target = restore_target_;
@@ -1966,6 +2001,27 @@ public:
     refresh();
     require(runtime_.find("greeting")->content() == "Hello, Windows",
             "Native edit sends text to JS");
+    struct EditUpdates { int resets = 0, positions = 0; } edit_updates;
+    auto edit = control("name");
+    auto count_edit_updates = +[](HWND window, UINT message, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR data) -> LRESULT {
+      auto &counts = *reinterpret_cast<EditUpdates *>(data);
+      if (message == EM_SETCUEBANNER || message == EM_SETREADONLY || message == EM_SETPASSWORDCHAR) ++counts.resets;
+      if (message == WM_WINDOWPOSCHANGING) ++counts.positions;
+      return DefSubclassProc(window, message, wp, lp);
+    };
+    require(SetWindowSubclass(edit, count_edit_updates, 2, reinterpret_cast<DWORD_PTR>(&edit_updates)), "Instrument native edit updates");
+    SendMessageW(edit, EM_SETSEL, 1, 4);
+    for (int pass = 0; pass < 3; ++pass) { runtime_.request_update(); refresh(); }
+    DWORD selection_start = 0, selection_end = 0;
+    SendMessageW(edit, EM_GETSEL, reinterpret_cast<WPARAM>(&selection_start), reinterpret_cast<LPARAM>(&selection_end));
+    RemoveWindowSubclass(edit, count_edit_updates, 2);
+    require(edit_updates.resets == 0 && edit_updates.positions == 0,
+            "Unchanged EDIT controls must not reset their configuration or geometry");
+    require(selection_start == 1 && selection_end == 4, "Refresh preserves the native edit selection");
+    ValidateRect(edit, nullptr);
+    SendMessageW(control("disabled"), BM_CLICK, 0, 0); refresh();
+    require(!GetUpdateRect(edit, nullptr, FALSE), "Unrelated state updates must not invalidate the edit control");
+    SendMessageW(control("disabled"), BM_CLICK, 0, 0); refresh();
     MoveWindow(window_, 0, 0, 640, 600, FALSE);
     refresh();
     require(control("action") == action, "Resize must preserve HWND identity");

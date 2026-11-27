@@ -16,6 +16,9 @@
 
 namespace timeless {
 
+// Shared with timeless-native/src/updates.ts.
+enum UpdateKind { paint_update = 1, layout_update = 2, structure_update = 4, text_update = 8 };
+
 std::filesystem::path file_path(const std::string &value) {
   return std::filesystem::path(std::u8string(value.begin(), value.end()));
 }
@@ -124,6 +127,8 @@ Runtime::Runtime() {
                     JS_NewCFunction(context_, render, "render", 1));
   JS_SetPropertyStr(context_, global.get(), "__nativeBridge_relayout",
                     JS_NewCFunction(context_, invalidate, "relayout", 0));
+  JS_SetPropertyStr(context_, global.get(), "__nativeBridge_notifyUpdate",
+                    JS_NewCFunction(context_, notify_update, "notifyUpdate", 2));
   JS_SetPropertyStr(context_, global.get(), "__nativeLog",
                     JS_NewCFunction(context_, log, "log", 1));
   JS_SetPropertyStr(context_, global.get(), "setTimeout",
@@ -170,7 +175,7 @@ void Runtime::evaluate(const std::string &source, const std::string &filename) {
                                  filename.c_str(), JS_EVAL_TYPE_GLOBAL));
   check(result.get());
   jobs();
-  dirty_ = true;
+  dirty_ = external_update_ = true;
 }
 
 void Runtime::load(const std::string &filename) {
@@ -204,7 +209,7 @@ void Runtime::jobs() {
       check(JS_EXCEPTION);
     if (!result)
       break;
-    dirty_ = true;
+    if (!tracked_) dirty_ = true;
     if (count >= 10000 || Clock::now() > deadline_)
       throw std::runtime_error("JavaScript job queue exceeded its turn budget");
   }
@@ -230,7 +235,7 @@ void Runtime::pump() {
     Value result(context_,
                  JS_Call(context_, callback.get(), JS_UNDEFINED, 0, nullptr));
     check(result.get());
-    dirty_ = true;
+    if (!tracked_) dirty_ = true;
   }
   jobs();
 }
@@ -242,13 +247,17 @@ JSValue Runtime::render(JSContext *context, JSValueConst, int argc,
   auto self = static_cast<Runtime *>(JS_GetContextOpaque(context));
   JS_FreeValue(context, self->root_object_);
   self->root_object_ = JS_DupValue(context, argv[0]);
-  self->dirty_ = true;
+  Value tracked(context, JS_GetPropertyStr(context, argv[0], "_nativeTracked"));
+  self->tracked_ = JS_ToBool(context, tracked.get()) > 0;
+  self->pending_updates_.clear();
+  self->dirty_ = self->external_update_ = true;
   return JS_UNDEFINED;
 }
 
 JSValue Runtime::invalidate(JSContext *context, JSValueConst, int,
                             JSValueConst *) {
-  static_cast<Runtime *>(JS_GetContextOpaque(context))->dirty_ = true;
+  auto self = static_cast<Runtime *>(JS_GetContextOpaque(context));
+  if (!self->tracked_) self->dirty_ = true;
   return JS_UNDEFINED;
 }
 
@@ -262,6 +271,25 @@ JSValue Runtime::log(JSContext *context, JSValueConst, int argc,
     JS_FreeCString(context, value);
   }
   std::cout << std::endl;
+  return JS_UNDEFINED;
+}
+
+JSValue Runtime::notify_update(JSContext *context, JSValueConst, int argc, JSValueConst *argv) {
+  auto self = static_cast<Runtime *>(JS_GetContextOpaque(context));
+  if (argc < 2 || !JS_IsObject(argv[0])) return JS_ThrowTypeError(context, "notifyUpdate expects a node and update kind");
+  int32_t id = 0, kind = 0;
+  Value value(context, JS_GetPropertyStr(context, argv[0], "__windows_id"));
+  if (JS_ToInt32(context, &kind, argv[1]) < 0) return JS_EXCEPTION;
+  if (kind <= 0 || (kind & ~15)) return JS_ThrowRangeError(context, "Invalid native update kind");
+  if (kind & structure_update || JS_IsUndefined(value.get())) self->dirty_ = true;
+  else {
+    if (JS_ToInt32(context, &id, value.get()) < 0) return JS_EXCEPTION;
+    if (auto node = self->find(id)) {
+      if (!JS_IsStrictEqual(context, node->object.get(), argv[0])) return JS_ThrowTypeError(context, "Native update identity mismatch");
+      if (node->type == "list-view-v2") self->dirty_ = true;
+      else self->pending_updates_[id] |= kind;
+    }
+  }
   return JS_UNDEFINED;
 }
 
@@ -309,7 +337,7 @@ Value Runtime::invoke(JSValueConst object, const char *name, int argc,
   Value result(context_, JS_Call(context_, function.get(), object, argc, argv));
   check(result.get());
   jobs();
-  dirty_ = true;
+  if (!tracked_) dirty_ = true;
   return result;
 }
 
@@ -422,7 +450,7 @@ bool Runtime::pointer(int id, const std::string &name, float x, float y, int but
 
 void Runtime::input(int id, const std::string &text) {
   auto node = find(id);
-  if (!node || node->disabled || !node->input())
+  if (!node || node->disabled || node->readonly || !node->input())
     return;
   JS_SetPropertyStr(context_, node->object.get(), "value",
                     JS_NewString(context_, text.c_str()));
@@ -457,7 +485,7 @@ void Runtime::select(int id, const std::string &value) {
   JS_SetPropertyStr(context_, node->object.get(), "value",
                     JS_NewString(context_, value.c_str()));
   event(id, "change");
-  dirty_ = true;
+  if (!tracked_) dirty_ = true;
 }
 
 void Runtime::toggle(int id) {
@@ -489,11 +517,11 @@ void Runtime::toggle(int id) {
                         JS_NewBool(context_, checked));
     JS_SetPropertyStr(context_, node->object.get(), "indeterminate",
                       JS_NewBool(context_, node->indeterminate));
-    dirty_ = true;
+    if (!tracked_) dirty_ = true;
     return;
   }
   event(id, "change");
-  dirty_ = true;
+  if (!tracked_) dirty_ = true;
 }
 
 bool Runtime::scroll(int id, float x, float y) {
@@ -511,7 +539,7 @@ bool Runtime::scroll(int id, float x, float y) {
   JS_SetPropertyStr(context_, node->object.get(), "scrollTop",
                     JS_NewFloat64(context_, y));
   scroll_event(*node, x, y);
-  dirty_ = true;
+  if (!tracked_) dirty_ = true;
   return true;
 }
 
@@ -729,8 +757,8 @@ static void styles(Node &node) {
 }
 
 std::unique_ptr<Node> Runtime::parse(JSValueConst object, Node *parent,
-                                     int depth) {
-  if (depth > 256 || nodes_.size() >= 100000)
+                                     int depth, bool shallow) {
+  if (depth > 256 || (!shallow && nodes_.size() >= 100000))
     throw std::runtime_error("Native tree exceeds depth or node limit");
   auto node =
       std::make_unique<Node>(this, context_, JS_DupValue(context_, object));
@@ -757,10 +785,13 @@ std::unique_ptr<Node> Runtime::parse(JSValueConst object, Node *parent,
                       JS_NewInt32(context_, node->id));
   } else if (JS_ToInt32(context_, &node->id, id.get()) < 0)
     check(JS_EXCEPTION);
-  if (!nodes_.emplace(node->id, node.get()).second)
+  ++parsed_nodes;
+  if (!shallow && !nodes_.emplace(node->id, node.get()).second)
     throw std::runtime_error("Native tree contains the same node twice");
   Value style(context_, JS_GetPropertyStr(context_, object, "style"));
   Value attrs(context_, JS_GetPropertyStr(context_, object, "attrs"));
+  check(style.get());
+  check(attrs.get());
   node->style = properties(context_, style.get());
   node->attributes = properties(context_, attrs.get());
   node->name = node->attributes["n"];
@@ -834,6 +865,7 @@ std::unique_ptr<Node> Runtime::parse(JSValueConst object, Node *parent,
   Value text(context_, JS_GetPropertyStr(context_, object, "value"));
   node->text = string(context_, text.get());
   Value rich_text(context_, JS_GetPropertyStr(context_, object, "richText"));
+  check(rich_text.get());
   if (JS_IsObject(rich_text.get())) {
     Value spans(context_, JS_GetPropertyStr(context_, rich_text.get(), "spans"));
     if (JS_IsArray(spans.get())) {
@@ -863,10 +895,10 @@ std::unique_ptr<Node> Runtime::parse(JSValueConst object, Node *parent,
   Value host_id(context_, JS_NewInt32(context_, node->id));
   JSValue data[] = {host_id.get()};
   int method = 0;
-  for (const char *key : {"_focus", "_blur", "_getBoundingClientRect", "_pickFiles"})
+  if (!shallow) for (const char *key : {"_focus", "_blur", "_getBoundingClientRect", "_pickFiles"})
     JS_SetPropertyStr(context_, object, key,
       JS_NewCFunctionData(context_, host_method, 0, method++, 1, data));
-  if (node->type == "list-view-v2") virtual_rows(object, !node->hidden());
+  if (!shallow && node->type == "list-view-v2") virtual_rows(object, !node->hidden());
   if (node->type == "aspect-ratio") {
     Value ratio(context_, JS_GetPropertyStr(context_, object, "ratio"));
     double value = 0;
@@ -877,14 +909,29 @@ std::unique_ptr<Node> Runtime::parse(JSValueConst object, Node *parent,
     YGNodeSetContext(node->layout, node.get());
     YGNodeSetMeasureFunc(node->layout, [](YGNodeConstRef layout, float width,
                                           YGMeasureMode mode, float,
-                                          YGMeasureMode) {
+                                          YGMeasureMode height_mode) {
       auto node = static_cast<Node *>(YGNodeGetContext(layout));
       if (!node->owner->measure)
         return YGSize{0, 0};
-      return node->owner->measure(
-          *node, mode == YGMeasureModeUndefined ? 1000000 : width);
+      if (auto previous = node->owner->previous_nodes_) {
+        auto found = previous->find(node->id);
+        if (found != previous->end()) {
+          auto old = found->second;
+          if (old->text == node->text && old->style == node->style && old->text_spans == node->text_spans) {
+            for (const auto &cached : old->measurements)
+              if ((mode == YGMeasureModeUndefined || cached.width == width) && cached.width_mode == mode && cached.height_mode == height_mode) {
+                node->measurements.push_back(cached);
+                return cached.size;
+              }
+          }
+        }
+      }
+      auto size = node->owner->measure(*node, mode == YGMeasureModeUndefined ? 1000000 : width);
+      if (node->measurements.size() >= 8) node->measurements.clear();
+      node->measurements.push_back({width, mode, height_mode, size});
+      return size;
     });
-  } else {
+  } else if (!shallow) {
     Value children(context_, JS_GetPropertyStr(context_, object, "children"));
     if (JS_IsArray(children.get())) {
       Value length(context_,
@@ -943,6 +990,44 @@ std::unique_ptr<Node> Runtime::parse(JSValueConst object, Node *parent,
     }
   }
   return node;
+}
+
+std::unique_ptr<Node> Runtime::retain(std::unique_ptr<Node> previous, std::unique_ptr<Node> next, Node *parent) {
+  if (!previous || previous->id != next->id || previous->type != next->type ||
+      !JS_IsStrictEqual(context_, previous->object.get(), next->object.get())) {
+    next->parent = parent;
+    std::function<void(Node &)> mark = [&](Node &node) {
+      node.paint_revision = paint_revision_;
+      for (auto &child : node.children) mark(*child);
+    };
+    mark(*next);
+    return next;
+  }
+  bool text_changed = previous->text != next->text || previous->style != next->style || previous->text_spans != next->text_spans;
+  bool changed = static_cast<NodeSnapshot &>(*previous) != static_cast<NodeSnapshot &>(*next) ||
+                 static_cast<NodeGeometry &>(*previous) != static_cast<NodeGeometry &>(*next) || previous->children.size() != next->children.size() ||
+                 !std::equal(previous->children.begin(), previous->children.end(), next->children.begin(), [](const auto &a, const auto &b) { return a->id == b->id; });
+  YGNodeRemoveAllChildren(previous->layout);
+  YGNodeRemoveAllChildren(next->layout);
+  std::unordered_map<int, std::unique_ptr<Node>> children;
+  for (auto &child : previous->children) children.emplace(child->id, std::move(child));
+  previous->children.clear();
+  YGNodeCopyStyle(previous->layout, next->layout);
+  static_cast<NodeSnapshot &>(*previous) = std::move(static_cast<NodeSnapshot &>(*next));
+  static_cast<NodeGeometry &>(*previous) = static_cast<NodeGeometry &>(*next);
+  previous->measurements = std::move(next->measurements);
+  previous->parent = parent;
+  if (previous->type == "text" && text_changed) YGNodeMarkDirty(previous->layout);
+  for (auto &child : next->children) {
+    auto old = children.find(child->id);
+    auto entry = retain(old == children.end() ? nullptr : std::move(old->second), std::move(child), previous.get());
+    changed |= entry->paint_revision == paint_revision_;
+    if (previous->type != "select" && entry->type != "floating")
+      YGNodeInsertChild(previous->layout, entry->layout, YGNodeGetChildCount(previous->layout));
+    previous->children.push_back(std::move(entry));
+  }
+  if (changed) previous->paint_revision = paint_revision_;
+  return previous;
 }
 
 void Runtime::virtual_rows(JSValueConst object, bool visible) {
@@ -1262,7 +1347,7 @@ void Runtime::animate() {
 }
 
 std::optional<std::chrono::milliseconds> Runtime::next_wake_delay() const {
-  if (dirty_) return std::chrono::milliseconds(0);
+  if (dirty_ || !pending_updates_.empty()) return std::chrono::milliseconds(0);
   std::optional<std::chrono::milliseconds> delay;
   for (const auto &[id, animation] : animations_)
     if (!animation.ended) { delay = std::chrono::milliseconds(16); break; }
@@ -1283,11 +1368,14 @@ bool Runtime::update(float width, float height) {
   bool resized = width != width_ || height != height_;
   bool animating = std::any_of(animations_.begin(), animations_.end(),
     [](const auto &entry) { return !entry.second.ended; });
-  if (!rebuild && !resized && !animating)
+  if (!rebuild && !resized && !animating && pending_updates_.empty())
     return false;
   width_ = width;
   height_ = height;
+  ++paint_revision_;
+  force_repaint = external_update_ || resized || animating;
   auto layout = [&](Node &node) {
+    ++layout_passes;
     YGNodeCalculateLayout(node.layout, width, height, YGDirectionLTR);
     grid_widths(node);
     YGNodeCalculateLayout(node.layout, width, height, YGDirectionLTR);
@@ -1302,18 +1390,82 @@ bool Runtime::update(float width, float height) {
     auto previous = std::move(nodes_);
     nodes_.clear();
     try {
+      previous_nodes_ = external_update_ ? nullptr : &previous;
       auto next = parse(root_object_, nullptr, 0);
       layout(*next);
-      root_ = std::move(next);
+      previous_nodes_ = nullptr;
+      root_ = retain(std::move(root_), std::move(next), nullptr);
+      nodes_.clear();
+      std::function<void(Node &)> index = [&](Node &node) {
+        nodes_.emplace(node.id, &node);
+        for (auto &child : node.children) index(*child);
+      };
+      index(*root_);
     } catch (...) {
+      previous_nodes_ = nullptr;
       nodes_ = std::move(previous);
       throw;
     }
-  } else if (resized) {
-    layout(*root_);
+    pending_updates_.clear();
+  } else {
+    using LayoutBackup = std::unique_ptr<std::remove_pointer_t<YGNodeRef>, decltype(&YGNodeFree)>;
+    struct Change { Node *node; std::unique_ptr<Node> next; LayoutBackup backup; bool layout, style; };
+    std::vector<Change> changes;
+    bool needs_layout = resized;
+    for (const auto &[id, kind] : pending_updates_) {
+      auto node = find(id);
+      if (!node) continue;
+      auto next = parse(node->object.get(), node->parent, 0, true);
+      if (next->type != node->type) throw std::runtime_error("Native node type changes require a structural update");
+      if (node->type == "select") next->options = node->options;
+      bool changed_layout = kind & layout_update;
+      if (kind & text_update) {
+        changed_layout |= node->measurements.empty() || !measure;
+        if (measure) for (const auto &previous : node->measurements) {
+          auto size = measure(*next, previous.width_mode == YGMeasureModeUndefined ? 1000000 : previous.width);
+          changed_layout |= (previous.width_mode != YGMeasureModeExactly && size.width != previous.size.width) ||
+                            (previous.height_mode != YGMeasureModeExactly && size.height != previous.size.height);
+        }
+      }
+      bool style = changed_layout && (node->style != next->style || node->clickable != next->clickable || node->type == "aspect-ratio");
+      LayoutBackup backup(style ? YGNodeClone(node->layout) : nullptr, YGNodeFree);
+      needs_layout |= changed_layout;
+      changes.push_back({node, std::move(next), std::move(backup), changed_layout, style});
+    }
+    std::vector<std::pair<Node *, NodeGeometry>> geometry;
+    if (needs_layout) for (auto [_, node] : nodes_) geometry.emplace_back(node, *node);
+    for (auto &change : changes) {
+      if (change.style) {
+        YGNodeCopyStyle(change.node->layout, change.next->layout);
+        change.node->horizontal_bar = change.node->vertical_bar = false;
+      }
+      std::swap(static_cast<NodeSnapshot &>(*change.node), static_cast<NodeSnapshot &>(*change.next));
+      if (change.layout && change.node->type == "text") {
+        change.node->measurements.clear();
+        YGNodeMarkDirty(change.node->layout);
+      }
+    }
+    try {
+      if (needs_layout) layout(*root_);
+    } catch (...) {
+      for (auto &change : changes) {
+        std::swap(static_cast<NodeSnapshot &>(*change.node), static_cast<NodeSnapshot &>(*change.next));
+        if (change.backup) YGNodeCopyStyle(change.node->layout, change.backup.get());
+      }
+      for (const auto &[node, previous] : geometry) static_cast<NodeGeometry &>(*node) = previous;
+      dirty_ = external_update_ = true;
+      throw;
+    }
+    pending_updates_.clear();
+    auto mark = [&](Node *node) { for (; node; node = node->parent) node->paint_revision = paint_revision_; };
+    for (const auto &change : changes)
+      if (static_cast<NodeSnapshot &>(*change.node) != static_cast<NodeSnapshot &>(*change.next) || change.layout) mark(change.node);
+    for (const auto &[node, previous] : geometry)
+      if (static_cast<NodeGeometry &>(*node) != previous) mark(node);
   }
   // Opacity/transform animation frames reuse the scene and Yoga's layout.
   dirty_ = false;
+  external_update_ = false;
   animate();
   std::vector<int> scrolled;
   for (const auto &[id, node] : nodes_) {

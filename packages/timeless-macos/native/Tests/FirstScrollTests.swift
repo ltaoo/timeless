@@ -62,16 +62,17 @@ final class FirstScrollTests: XCTestCase {
             let wheelSeconds = CFAbsoluteTimeGetCurrent() - start
             let wheelReads = context.objectForKeyedSubscript("firstScrollRootReads")?.toInt32() ?? -1
             print("FIRST_WHEEL_PROFILE page=\(page) seconds=\(wheelSeconds) wheel=\(wheelEnd-start) nativeLayout=\(layoutEnd-wheelEnd) eventLoop=\(loopEnd-layoutEnd) display=\(CFAbsoluteTimeGetCurrent()-loopEnd) rootReads=\(wheelReads) styles=\(context.objectForKeyedSubscript("firstScrollStyleComputes")?.toInt32() ?? -1)")
+            let parsedBeforeNativeLayout = controller.parsedNodeCount
             controller.viewDidLayout()
             let reads = context.objectForKeyedSubscript("firstScrollRootReads")?.toInt32() ?? -1
             print("FIRST_SCROLL_PROFILE page=\(page) seconds=\(CFAbsoluteTimeGetCurrent() - start) rootReads=\(reads)")
-            XCTAssertEqual(reads, 0, "A native layout pass with an unchanged viewport must not rebuild the page during scrolling")
+            XCTAssertEqual(controller.parsedNodeCount, parsedBeforeNativeLayout, "A native layout pass with an unchanged viewport must not decode the page during scrolling")
         }
         window.setContentSize(NSSize(width: 1000, height: 700))
         view.layoutSubtreeIfNeeded()
         controller.viewDidLayout()
-        XCTAssertGreaterThan(context.objectForKeyedSubscript("firstScrollRootReads")?.toInt32() ?? 0, 0, "A changed viewport must still update the page layout")
         XCTAssertEqual(rootView.frame.width, view.bounds.width, accuracy: 1)
+        XCTAssertEqual(rootView.frame.height, view.bounds.height, accuracy: 1, "A changed viewport must update geometry even when the JS snapshot is reused")
         XCTAssertNil(context.exception)
     }
 

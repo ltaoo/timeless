@@ -1,4 +1,5 @@
 import { bindNativeEventTarget, dispatchNativeGlobalEvent } from "./events";
+import { NativeUpdate, notifyNativeUpdate } from "./updates";
 import {
   computeWebStyle,
   onWebStylesChange,
@@ -18,6 +19,7 @@ type StyleNode = {
   children?: StyleNode[];
   parentNode?: StyleNode;
   checked?: boolean;
+  open?: boolean;
   _cssVariables?: Record<string, string>;
   _styleChildrenDirty?: boolean;
   listeners?: Record<string, (event: any) => void>;
@@ -198,6 +200,7 @@ export function invalidateNativeStyles(
   previous: StyleNode = node,
 ) {
   if (type === "structure") {
+    notifyNativeUpdate(node, NativeUpdate.structure);
     while (
       ["fragment", "show", "for", "lazy-view"].includes(node.type ?? "") &&
       node.parentNode
@@ -341,10 +344,12 @@ export function refreshNativeStyles(
     previous_variables !== node._cssVariables ||
     inherited_keys.some((key) => resolved_style[key] !== node.style[key]);
   cascade ||= !!node._styleChildrenDirty;
-  // Hidden pages defer changed descendant styles until they are visible again.
+  // Hidden pages and closed surfaces resolve descendants when shown again.
+  const deferred = resolved_style.display === "none" || (node.type === "floating" && node.open === false);
   node._styleChildrenDirty =
-    resolved_style.display === "none" && (cascade || inherited_changed);
+    deferred && (cascade || inherited_changed);
   node.style = resolved_style;
+  if (changed) notifyNativeUpdate(node, layout_changed ? NativeUpdate.layout : NativeUpdate.paint);
   if (node.type === "view" && resolved_style.position === "fixed") {
     Object.assign(node, { type: "floating", kind: "fixed", open: true, modal: false });
   }
@@ -355,7 +360,7 @@ export function refreshNativeStyles(
   for (const child of node.children || []) {
     child.parentNode = node;
     // Hidden pages receive current inherited styles when they become visible.
-    if (resolved_style.display !== "none" && (cascade || inherited_changed))
+    if (!deferred && (cascade || inherited_changed))
       refreshNativeStyles(child, cascade, pass);
   }
 }

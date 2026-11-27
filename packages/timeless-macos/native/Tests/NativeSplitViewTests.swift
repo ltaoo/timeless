@@ -1,6 +1,7 @@
 import Cocoa
 import JavaScriptCore
 import XCTest
+import yoga
 @testable import TimelessMacOS
 
 final class NativeSplitViewTests: XCTestCase {
@@ -28,6 +29,12 @@ final class NativeSplitViewTests: XCTestCase {
         bridge.onRender = { _ = renderer.render($0, containerWidth: 800, containerHeight: 320) }
         bridge.run()
         let split = try XCTUnwrap(renderer.rootView as? NativeSplitView)
+        let node = try XCTUnwrap(bridge.rootElmJSValue.flatMap { bridge.parseNode($0) })
+        let boundary = YogaLayoutEngine.buildYogaTree(from: node, layoutNativeContainers: false)
+        XCTAssertEqual(YGNodeGetChildCount(boundary), 0, "Root relayout must leave explicitly sized split contents to AppKit")
+        YogaLayoutEngine.calculateLayout(boundary, width: 800, height: 320)
+        XCTAssertEqual(YogaLayoutEngine.frame(of: boundary).size, split.frame.size)
+        YogaLayoutEngine.freeTree(boundary)
         let window = NSWindow(contentRect: split.bounds, styleMask: [.titled], backing: .buffered, defer: false)
         window.contentView = split
         defer { window.orderOut(nil) }

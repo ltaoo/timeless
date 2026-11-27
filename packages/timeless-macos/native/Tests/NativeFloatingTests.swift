@@ -3,6 +3,37 @@ import XCTest
 @testable import TimelessMacOS
 
 final class NativeFloatingTests: XCTestCase {
+    func testClosedSurfacesDeferControlsAndRetainThemAfterOpening() throws {
+        _ = NSApplication.shared
+        let script = FileManager.default.temporaryDirectory.appendingPathComponent("native-lazy-popup-\(UUID().uuidString).js")
+        try """
+            var label = {type:'text',value:'Before',style:{},attrs:{n:'popup-label'},listeners:{},children:[]};
+            var popup = {type:'floating',kind:'modal',open:false,modal:true,style:{width:'200px'},attrs:{n:'popup'},listeners:{},children:[label]};
+            __nativeBridge_render({type:'view',style:{width:'100%',height:'100%'},attrs:{n:'scene'},listeners:{},children:[popup]});
+            """.write(to: script, atomically: true, encoding: .utf8)
+        defer { try? FileManager.default.removeItem(at: script) }
+        let bridge = JSBridge(devScriptPath: script.path)
+        let renderer = NativeViewRenderer(bridge: bridge)
+        bridge.onRender = { _ = renderer.render($0, containerWidth: 800, containerHeight: 600) }
+        bridge.run()
+        let root = try XCTUnwrap(renderer.rootView)
+        let window = NSWindow(contentRect: root.bounds, styleMask: [.titled], backing: .buffered, defer: false)
+        window.contentView = root
+        defer { window.orderOut(nil) }
+        XCTAssertNil(find("popup-label", in: root), "Closed popups must not create hidden controls")
+        let context = try XCTUnwrap(bridge.rootElmJSValue?.context)
+        context.evaluateScript("label.value='Latest'; popup.open=true")
+        renderer.relayout()
+        let label = try XCTUnwrap(find("popup-label", in: root) as? NSTextField)
+        XCTAssertEqual(label.stringValue, "Latest")
+        context.evaluateScript("popup.open=false")
+        renderer.relayout()
+        context.evaluateScript("popup.open=true")
+        renderer.relayout()
+        XCTAssertTrue(find("popup-label", in: root) === label, "Reopening retains the mounted controls")
+        XCTAssertTrue(bridge.runtimeErrors.isEmpty)
+    }
+
     private func find(_ name: String, in root: NSView) -> NSView? {
         if root.identifier?.rawValue == name { return root }
         return root.subviews.lazy.compactMap { self.find(name, in: $0) }.first

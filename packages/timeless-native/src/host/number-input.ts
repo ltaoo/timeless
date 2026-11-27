@@ -130,12 +130,14 @@ export function NativeNumberInput(props: {
       methods.setupEventListener(elm.events);
     },
     setValue(value: string) {
-      $elm.value = String(value ?? "");
-      ($elm as any)._onValueChange?.($elm.value);
-      requestNativeLayout();
+      const next = String(value ?? "");
+      if ($elm.value === next) return;
+      $elm.value = next;
+      if (typeof ($elm as any)._onValueChange === "function") ($elm as any)._onValueChange(next);
+      else requestNativeLayout();
     },
-    focus() {},
-    blur() {},
+    focus: methods.focus,
+    blur: methods.blur,
     buildChildren(children: (TimelessElement | null)[]) {
       return methods.buildChildren(children);
     },

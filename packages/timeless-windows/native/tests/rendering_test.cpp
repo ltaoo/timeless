@@ -1,13 +1,79 @@
 #include "runtime.hpp"
 #include <iostream>
 #include <stdexcept>
+#include <fstream>
+#include <sstream>
 
 static void require(bool value, const char *message) {
   if (!value) throw std::runtime_error(message);
 }
 
-int main() {
+int main(int argc, char **argv) {
   try {
+    if (argc == 3) {
+      timeless::Runtime tracked;
+      for (int i = 1; i < argc; ++i) {
+        std::ifstream file(timeless::file_path(argv[i]), std::ios::binary);
+        require(static_cast<bool>(file), "Read shared runtime bundle");
+        std::ostringstream source; source << file.rdbuf();
+        tracked.evaluate(source.str(), argv[i]);
+      }
+      int measurements = 0;
+      int stable_measurements = 0;
+      tracked.measure = [&](const timeless::Node &node, float width) {
+        ++measurements;
+        if (node.text == "No operation") ++stable_measurements;
+        return YGSize{std::min(width, static_cast<float>(node.text.size()) * 10), 20};
+      };
+      tracked.evaluate(R"(
+        var caption = Timeless.ref('aa'), clicks = 0, visible = Timeless.ref(false);
+        Timeless.Native.render(Timeless.View({attributes:{n:'scene'},style:{alignItems:'flex-start'}}, [
+          Timeless.Input({attributes:{n:'input'}, value:Timeless.ref('')}),
+          Timeless.View({attributes:{n:'caption'}}, [caption]),
+          Timeless.Button({attributes:{n:'noop'}, onClick(){}}, ['No operation']),
+          Timeless.Button({attributes:{n:'change'}, onClick(){caption.as(++clicks === 1 ? 'bb' : 'long caption')}}, ['Change']),
+          Timeless.Button({attributes:{n:'structure'}, onClick(){visible.as(!visible.value)}}, ['Structure']),
+          Timeless.Show({when:visible,ok:()=>[Timeless.View({attributes:{n:'conditional'}},['Conditional'])]})
+        ]));
+      )");
+      tracked.update(400, 300); tracked.pump(); tracked.update(400, 300);
+      auto root = tracked.root();
+      auto input = tracked.find("input");
+      auto yoga = input->layout;
+      auto passes = tracked.layout_passes, reads = tracked.parsed_nodes;
+      auto passive_paint = tracked.find("noop")->paint_revision;
+      auto before = measurements;
+      tracked.event(tracked.find("noop")->id, "click");
+      tracked.state(tracked.find("noop")->id, "hover", true);
+      require(!tracked.update(400, 300), "Events without mutations must not refresh the scene");
+      require(tracked.parsed_nodes == reads && measurements == before, "No-op events must not decode or measure");
+      tracked.input(input->id, "Native text");
+      require(tracked.update(400, 300), "Input values must reach the scene");
+      require(input->text == "Native text" && tracked.layout_passes == passes, "Fixed inputs must not lay out the page");
+      require(tracked.parsed_nodes == reads + 1, "Input updates decode only the changed field");
+      require(tracked.find("noop")->paint_revision == passive_paint, "Field updates must not invalidate unrelated controls");
+      tracked.event(tracked.find("change")->id, "click");
+      tracked.update(400, 300);
+      require(tracked.layout_passes == passes, "Equal text dimensions reuse Yoga layout");
+      tracked.event(tracked.find("change")->id, "click");
+      tracked.update(400, 300);
+      require(tracked.layout_passes == passes + 1, "Changed text dimensions must lay out");
+      require(tracked.root() == root && tracked.find("input") == input && input->layout == yoga,
+              "Reactive updates preserve decoded nodes and Yoga identities");
+      auto stable_before_structure = stable_measurements;
+      tracked.event(tracked.find("structure")->id, "click");
+      tracked.update(400, 300);
+      require(tracked.find("conditional"), "Structural insertion must be decoded");
+      require(tracked.root() == root && tracked.find("input") == input && input->layout == yoga,
+              "Structural updates retain unaffected fields and Yoga nodes");
+      require(stable_measurements == stable_before_structure, "Structural updates reuse measurements of unaffected text");
+      tracked.event(tracked.find("structure")->id, "click"); tracked.update(400, 300);
+      require(!tracked.find("conditional"), "Structural removal must release the node index");
+      tracked.evaluate("setTimeout(() => {}, 0); Promise.resolve().then(() => {})");
+      tracked.update(400, 300); reads = tracked.parsed_nodes;
+      tracked.pump();
+      require(!tracked.update(400, 300) && tracked.parsed_nodes == reads, "No-op timers and jobs must not invalidate the scene");
+    }
     {
       timeless::Runtime scrolling;
       scrolling.load(R"(

@@ -1,4 +1,5 @@
 import { addNativeEventListener } from "../events";
+import { NativeUpdate, notifyNativeUpdate, trackNativeNode } from "../updates";
 import { nativeWindowHost } from "../windows";
 import { type TimelessElement, isElement, patch, getPlatform, setPlatform } from "@timeless/timeless";
 import {
@@ -50,6 +51,25 @@ import { NativeForm } from "@/host/form";
 import { NativeListViewV2 } from "@/host/list-view-v2";
 
 function build(elm: TimelessElement): any {
+  const host = buildHost(elm);
+  const render = host.render;
+  host.render = (...args: any[]) => {
+    const node = render.apply(host, args);
+    trackNativeNode(node);
+    return node;
+  };
+  for (const name of ["addEventListener", "removeEventListener"]) {
+    const listener = host[name];
+    if (listener) host[name] = (...args: any[]) => {
+      const result = listener.apply(host, args);
+      notifyNativeUpdate(host.get$elm(), NativeUpdate.layout);
+      return result;
+    };
+  }
+  return host;
+}
+
+function buildHost(elm: TimelessElement): any {
   if (elm.t === "list-view-v2") {
     const list = NativeListViewV2({ build, elm });
     elm.$elm = list;
@@ -314,6 +334,7 @@ export function render(elm: TimelessElement) {
       hmr.data.__root = elm;
       bindNativeStyleRoot(elm.$elm.get$elm());
       if (typeof __nativeBridge_relayout !== "undefined") {
+        notifyNativeUpdate(elm.$elm.get$elm(), NativeUpdate.structure);
         clearNativeLayout();
         __nativeBridge_relayout();
       }

@@ -18,6 +18,36 @@ afterEach(() => {
 });
 
 describe("shared Web CSS", () => {
+  it("shares unchanged variable scopes across containers without inheriting local properties", () => {
+    registerWebStyleSheet("test", compileWebStyles(`
+      @property --local { syntax: "<number>"; inherits: false; initial-value: 0; }
+      .root { --accent: #f00; }
+      .local { --local: 1; }
+      .target { color: var(--accent); opacity: var(--local); }
+    `, "variable-scopes.css"));
+    const { dom } = buildAndRender(View({ class: "root", attributes: { n: "root" } }, [
+      View({ attributes: { n: "left" } }, [View({ class: "target", attributes: { n: "left-target" } })]),
+      View({ attributes: { n: "right" } }, [View({ class: "target", attributes: { n: "right-target" } })]),
+      View({ class: "local", attributes: { n: "local" } }, [View({ class: "target", attributes: { n: "local-target" } })]),
+    ]));
+    expect(dom.children[0]._cssVariables).toBe(dom._cssVariables);
+    expect(dom.children[1]._cssVariables).toBe(dom._cssVariables);
+    expect(dom.children[0].children[0]._cssVariables).toBe(dom.children[1].children[0]._cssVariables);
+    expect(dom.children[2].style).not.toBe(dom.style);
+    expect(dom.children[2]._cssVariables["--local"]).toBe("1");
+    expect(dom.children[2].children[0]._cssVariables).toBe(dom._cssVariables);
+    expect(dom.children[2].children[0].style.opacity).toBe("0");
+    expect(dom.children[2].children[0].style.color).toBe("#ff0000ff");
+  });
+
+  it.each([".panel:has(.match)", ".panel:focus-within"])("stops descendant queries at the first match: %s", (selector) => {
+    registerWebStyleSheet("test", compileWebStyles(`${selector} { color: #f00 }`, "short-circuit.css"));
+    const first = { type: "view", attrs: { class: "match" }, style: {}, _nativeStyle: { inline: {}, defaults: {}, states: { focus: true } } };
+    const unread = { type: "view", style: {}, get children(): any[] { throw new Error("Unrelated subtree was read"); } };
+    const node = { type: "view", attrs: { class: "panel" }, style: {}, children: [first, unread] };
+    expect(computeWebStyle(node, {}, {}, {})?.color).toBe("#ff0000ff");
+  });
+
   it.each([
     ":where(.peer):disabled + .target { color: #f00 }",
     ":where(.peer):not(:enabled) + .target { color: #f00 }",

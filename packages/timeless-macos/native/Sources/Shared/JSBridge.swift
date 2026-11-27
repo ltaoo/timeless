@@ -86,6 +86,12 @@ class JSBridge {
 
     /// The root $elm JSValue — stored for relayout (re-parsing into NativeNode).
     private(set) var rootElmJSValue: JSValue?
+    private var parsedNodes: [JSValueRef: (revision: Double, node: NativeNode)] = [:]
+    private(set) var parsedNodeCount = 0
+
+    func pruneParsedNodes(retaining identities: Set<JSValueRef>) {
+        for key in parsedNodes.keys.filter({ !identities.contains($0) }) { parsedNodes.removeValue(forKey: key) }
+    }
 
     // Timer management — allows cleanup on HMR reload
     private var timerItems: [Int: DispatchWorkItem] = [:]
@@ -134,6 +140,7 @@ class JSBridge {
         let refCount = ctx.evaluateScript("Object.keys(globalThis.__native_hmr.data.__hmr_refs).length")?.toInt32() ?? 0
         print("[HMR] Clearing timers, \(refCount) refs preserved")
         clearAllTimers()
+        parsedNodes.removeAll()
         loadScriptFromFile(devPath, label: "app (hmr)")
     }
 
@@ -151,6 +158,7 @@ class JSBridge {
         onRender = nil
         onRelayout = nil
         rootElmJSValue = nil
+        parsedNodes.removeAll()
     }
 
     deinit {
@@ -173,6 +181,7 @@ class JSBridge {
     /// Register the `__nativeBridge_render` callback that JS calls to send the view tree.
     private func setupRenderBridge() {
         let renderBlock: @convention(block) (JSValue) -> Void = { [weak self] jsTree in
+            self?.parsedNodes.removeAll()
             self?.rootElmJSValue = jsTree
             if let node = self?.parseNode(jsTree) {
                 self?.onRender?(node)
@@ -323,6 +332,19 @@ class JSBridge {
     /// Parse a JSValue tree into NativeNode. Internal so NativeViewRenderer can call it.
     func parseNode(_ value: JSValue) -> NativeNode? {
         guard value.isObject, !value.isNull else { return nil }
+        let revision = value.forProperty("_nativeSubtreeRevision")
+        if let revision, revision.isNumber,
+           let cached = parsedNodes[value.jsValueRef], cached.revision == revision.toDouble() { return cached.node }
+        parsedNodeCount += 1
+        let node = parseUncachedNode(value)
+        if let node, let revision, revision.isNumber {
+            parsedNodes[value.jsValueRef] = (revision.toDouble(), node)
+        }
+        return node
+    }
+
+    private func parseUncachedNode(_ value: JSValue) -> NativeNode? {
+        guard value.isObject, !value.isNull else { return nil }
         // Read only node fields: converting the whole tree follows parent links on every node.
         func property(_ key: String) -> Any? {
             guard let item = value.forProperty(key), !item.isUndefined, !item.isNull else { return nil }
@@ -331,7 +353,8 @@ class JSBridge {
         let type = property("type") as? String ?? ""
 
         if type == "floating" {
-            return .floating(style: property("style") as? [String: String] ?? [:], children: parseChildren(value), jsValue: value)
+            let children = value.forProperty("open")?.toBool() == true ? parseChildren(value) : []
+            return .floating(style: property("style") as? [String: String] ?? [:], children: children, jsValue: value)
         }
 
         if type == "text" {

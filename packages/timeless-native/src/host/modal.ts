@@ -1,6 +1,6 @@
 import { TimelessElement, VNodeView } from "@timeless/timeless";
 import { NativeView } from "./view";
-import { requestNativeLayout } from "../stylesheet";
+import { refreshNativeStyles, requestNativeLayout } from "../stylesheet";
 
 export function NativeModal(
   props: {
@@ -16,6 +16,7 @@ export function NativeModal(
     if (node.open === open && node.modal === modal) return;
     node.open = open;
     node.modal = modal;
+    if (open) refreshNativeStyles(node, false);
     requestNativeLayout();
   }
   return {

@@ -30,6 +30,13 @@ export function NativeCheckbox(props: {
 
   const methods: BoxMethods = box$.methods;
 
+  function syncChecked() {
+    const callback = ($elm as any)._onCheckedChange;
+    if (typeof callback === "function") callback($elm.checked, $elm.indeterminate);
+    else requestNativeLayout();
+  }
+
+
   return {
     ...methods,
     t,
@@ -56,13 +63,13 @@ export function NativeCheckbox(props: {
       methods.setAttribute(key, value);
       if (key === "indeterminate")
         $elm.indeterminate = String(value) !== "false";
-      requestNativeLayout();
+      syncChecked();
     },
     removeAttribute(key: string) {
       if (key === "checked") $elm.checked = false;
       methods.removeAttribute(key);
       if (key === "indeterminate") $elm.indeterminate = false;
-      requestNativeLayout();
+      syncChecked();
     },
     addEventListener(
       type: string,
@@ -121,13 +128,13 @@ export function NativeCheckbox(props: {
     },
     setIndeterminate(value: boolean) {
       $elm.indeterminate = value;
-      requestNativeLayout();
+      syncChecked();
     },
     setChecked(checked: boolean) {
       if ($elm.checked === checked) return;
       $elm.checked = checked;
       invalidateNativeStyles($elm, "states", ["checked"]);
-      requestNativeLayout();
+      syncChecked();
     },
     buildChildren(children: (TimelessElement | null)[]) {
       return methods.buildChildren(children);

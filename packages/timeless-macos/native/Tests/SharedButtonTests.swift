@@ -105,7 +105,8 @@ final class SharedButtonTests: XCTestCase {
         }
         let main = try element("main")
         XCTAssertEqual(sidebar.frame.width, 192, accuracy: 0.01)
-        XCTAssertEqual(main.frame.minX, sidebar.frame.maxX, accuracy: 0.01)
+        let split = try XCTUnwrap(element("application-split") as? NativeSplitView)
+        XCTAssertEqual(main.convert(main.bounds, to: view).minX, sidebar.convert(sidebar.bounds, to: view).maxX + split.dividerThickness, accuracy: 0.01)
         try press("button-default")
         XCTAssertEqual(text(in: try element("count")), "1")
         try press("nav-overview")

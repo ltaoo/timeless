@@ -84,9 +84,10 @@ export function NativeTextarea(props: {
       };
     },
     setValue(value: string) {
+      if ($elm.value === value) return;
       $elm.value = value;
-      ($elm as any)._onValueChange?.(value);
-      requestNativeLayout();
+      if ((typeof ($elm as any)._onValueChange) === "function") ($elm as any)._onValueChange(value);
+      else requestNativeLayout();
     },
     render() {
       methods.set$elm($elm);

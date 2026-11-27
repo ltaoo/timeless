@@ -13,6 +13,7 @@ import {
   setNativeInlineStyle,
   setNativeStyleValue,
 } from "../stylesheet";
+import { NativeUpdate, notifyNativeUpdate } from "../updates";
 
 export interface BoxMethods {
   set$elm(elm: any): void;
@@ -151,6 +152,7 @@ export function HostElement(props: {
       } else {
         $elm.attrs.class = styleSet.join(" ");
       }
+      notifyNativeUpdate($elm, NativeUpdate.paint);
       invalidateNativeStyles(
         $elm,
         "classes",
@@ -177,6 +179,7 @@ export function HostElement(props: {
       if ($elm.attrs[key] === value) return;
       const before = { ...$elm, attrs: { ...$elm.attrs } };
       $elm.attrs[key] = value;
+      notifyNativeUpdate($elm, NativeUpdate.paint);
       invalidateNativeStyles($elm, "attributes", [key], before);
       if (typeof $elm._onAttributeChange === "function") {
         $elm._onAttributeChange(key, value);
@@ -189,6 +192,7 @@ export function HostElement(props: {
       if (!(key in $elm.attrs)) return;
       const before = { ...$elm, attrs: { ...$elm.attrs } };
       delete $elm.attrs[key];
+      notifyNativeUpdate($elm, NativeUpdate.paint);
       invalidateNativeStyles($elm, "attributes", [key], before);
       if (typeof $elm._onAttributeChange === "function") {
         $elm._onAttributeChange(key, null);
@@ -313,6 +317,7 @@ export function HostElement(props: {
       if (typeof $elm._onEventChange === "function") {
         $elm._onEventChange($elm.listeners);
       }
+      notifyNativeUpdate($elm, NativeUpdate.layout);
     },
     teardownEventListener(events: any) {
       if (!$elm || !events) return;
@@ -321,6 +326,7 @@ export function HostElement(props: {
           key === "onDoubleClick" ? "dblclick" : key.slice(2).toLowerCase();
         if ($elm.listeners[type] === events[key]) delete $elm.listeners[type];
       }
+      notifyNativeUpdate($elm, NativeUpdate.layout);
     },
     get$children() {
       return child_host_nodes;

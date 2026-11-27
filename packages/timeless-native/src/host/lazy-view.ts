@@ -94,19 +94,8 @@ export function NativeLazyView(props: {
       methods.setupEventListener(elm.events);
     },
     replaceChildren(children: (TimelessElement | null)[]) {
-      this.removeChildren();
-      const r = methods.buildChildren(children);
-      methods.setchildnode(r.child_nodes);
-      methods.set$childrne(r.child_host_nodes);
-      methods.setchildrenelement(r.child_elements);
-      if ($elm.children) {
-        for (const $child of r.child_host_nodes) {
-          $elm.children.push($child);
-        }
-      }
-      setTimeout(() => {
-        methods.handleElementsMounted();
-      }, 0);
+      methods.removeChildren();
+      methods.insertChildren(children);
     },
     buildChildren(children: (TimelessElement | null)[]) {
       return methods.buildChildren(children);

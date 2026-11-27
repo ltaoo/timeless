@@ -21,8 +21,11 @@ export function NativeSelect(props: {
     build: props.build,
   });
   function setValue(value: any) {
-    node.value = String((Array.isArray(value) ? value[0] : value) ?? "");
-    requestNativeLayout();
+    const next = String((Array.isArray(value) ? value[0] : value) ?? "");
+    if (node.value === next) return;
+    node.value = next;
+    if (typeof (node as any)._onValueChange === "function") (node as any)._onValueChange(next);
+    else requestNativeLayout();
   }
   function setPlaceholder(value: string) {
     node.placeholder = value;

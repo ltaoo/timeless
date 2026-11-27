@@ -20,6 +20,9 @@ class NativeViewRenderer {
     private(set) var floatingLayer: NativeFloatingLayer?
     private let bindings = NSMapTable<NSView, JSValue>.weakToStrongObjects()
     private let textMeasurements = NSMapTable<NSTextField, TextMeasureContext>.weakToStrongObjects()
+    private let layoutTrees = NSMapTable<NSView, RetainedYogaTree>.weakToStrongObjects()
+    private let controlBindings = NSMapTable<NSView, JSValue>.weakToStrongObjects()
+    private let frameRevisions = NSMapTable<NSView, NSNumber>.weakToStrongObjects()
 
     private let sharedElements = NativeSharedElements()
 
@@ -51,14 +54,10 @@ class NativeViewRenderer {
     func render(_ node: NativeNode, containerWidth: CGFloat, containerHeight: CGFloat) -> NSView? {
         lastContainerWidth = containerWidth
         lastContainerHeight = containerHeight
-        let yogaRoot = YogaLayoutEngine.buildYogaTree(from: node)
-        YogaLayoutEngine.calculateLayout(
-            yogaRoot,
-            width: Float(containerWidth),
-            height: Float(containerHeight)
-        )
+        let tree = RetainedYogaTree()
+        let yogaRoot = tree.layout(node, width: Float(containerWidth), height: Float(containerHeight), layoutSplitContents: true)
         let view = buildNSView(node: node, yogaNode: yogaRoot)
-        YogaLayoutEngine.freeTree(yogaRoot)
+        if let view { layoutTrees.setObject(tree, forKey: view) }
         rootView = view
         if let view = view {
             floatingLayer = NativeFloatingLayer(root: view, renderer: self)
@@ -79,34 +78,44 @@ class NativeViewRenderer {
               lastContainerWidth > 0,
               lastContainerHeight > 0 else { return }
 
-        let yogaRoot = YogaLayoutEngine.buildYogaTree(from: rootNode)
-        YogaLayoutEngine.calculateLayout(
-            yogaRoot,
-            width: Float(lastContainerWidth),
-            height: Float(lastContainerHeight)
-        )
+        let yogaRoot = layout(rootNode, in: rootView, width: Float(lastContainerWidth), height: Float(lastContainerHeight))
         updateFrames(view: rootView, yogaNode: yogaRoot, node: rootNode)
-        YogaLayoutEngine.freeTree(yogaRoot)
 
         // Update the document view height if inside a scroll view
         if let docView = rootView.superview {
             if docView.frame.size != rootView.frame.size { docView.frame.size = rootView.frame.size }
         }
         floatingLayer?.refresh()
+        let identities = Set(bindings.objectEnumerator()?.allObjects.compactMap { ($0 as? JSValue)?.jsValueRef } ?? [])
+        bridge.pruneParsedNodes(retaining: identities)
     }
 
     // MARK: - Frame Update (Relayout)
+
+    private func layout(_ node: NativeNode, in view: NSView, width: Float, height: Float = .nan) -> YGNodeRef {
+        let tree = layoutTrees.object(forKey: view) ?? RetainedYogaTree()
+        layoutTrees.setObject(tree, forKey: view)
+        return tree.layout(node, width: width, height: height)
+    }
 
     /// Walk NSView + Yoga trees in parallel, updating only frames.
     /// Only recurses into FlippedView containers — native controls (NSButton,
     /// NSImageView, NSTextField, etc.) have internal subviews that must not
     /// be overwritten with Yoga child frames.
     private func updateFrames(view: NSView, yogaNode: YGNodeRef, node: NativeNode) {
+        let frame = Self.translatedFrame(YogaLayoutEngine.frame(of: yogaNode), style: node.style)
+        let revision = node.javascriptValue?.forProperty("_nativeSubtreeRevision")
+        if let revision, revision.isNumber {
+            let value = revision.toDouble()
+            if frameRevisions.object(forKey: view)?.doubleValue == value && view.frame == frame && !YGNodeGetHasNewLayout(yogaNode) { return }
+            frameRevisions.setObject(NSNumber(value: value), forKey: view)
+        }
+        YGNodeSetHasNewLayout(yogaNode, false)
         if let attrs = node.javascriptValue?.forProperty("attrs"), attrs.isObject,
            let name = attrs.forProperty("n"), name.isString {
-            view.identifier = NSUserInterfaceItemIdentifier(name.toString())
+            let identifier = name.toString() ?? ""
+            view.identifier = NSUserInterfaceItemIdentifier(view is NativeFloatingPlaceholder ? identifier + "-placeholder" : identifier)
         }
-        let frame = Self.translatedFrame(YogaLayoutEngine.frame(of: yogaNode), style: node.style)
         if view.frame != frame { view.frame = frame }
         // Keep hidden native children cached until their page is shown again.
         if node.style["display"] == "none" { return }
@@ -208,8 +217,7 @@ class NativeViewRenderer {
         }
     }
 
-    private func bindControl(_ view: NSView, jsValue: JSValue?) {
-        guard let js = jsValue else { return }
+    private func synchronizeControlAttributes(_ view: NSView, js: JSValue) {
         let attrs = js.forProperty("attrs")
         if let name = attrs?.forProperty("n"), !name.isUndefined { view.identifier = NSUserInterfaceItemIdentifier(name.toString()) }
         if let label = attrs?.forProperty("aria-label"), !label.isUndefined { view.setAccessibilityLabel(label.toString()) }
@@ -218,11 +226,43 @@ class NativeViewRenderer {
         let enabled = (disabled == nil || disabled!.isUndefined || disabled!.isNull) && (readonly == nil || readonly!.isUndefined || readonly!.isNull)
         (view as? NSControl)?.isEnabled = enabled
         if let text = (view as? NSScrollView)?.documentView as? NSTextView { text.isEditable = enabled }
+    }
+
+    private func bindControl(_ view: NSView, jsValue: JSValue?) {
+        guard let js = jsValue else { return }
+        synchronizeControlAttributes(view, js: js)
+        if controlBindings.object(forKey: view)?.isEqual(to: js) == true { return }
+        controlBindings.setObject(js, forKey: view)
+        let attributesChanged: @convention(block) (String, JSValue) -> Void = { [weak self, weak view, weak js] key, value in
+            guard let self, let view, let js else { return }
+            self.synchronizeControlAttributes(view, js: js)
+            if key == "placeholder", let field = view as? NSTextField {
+                let placeholder = value.isUndefined || value.isNull ? nil : value.toString()
+                if field.placeholderString != placeholder { field.placeholderString = placeholder }
+            }
+            if key == "placeholder", let text = (view as? NSScrollView)?.documentView as? PlaceholderTextView {
+                text.placeholder = value.isUndefined || value.isNull ? "" : value.toString()
+                text.needsDisplay = true
+            }
+        }
+        js.setValue(attributesChanged, forProperty: "_onAttributeChange")
         let valueChanged: @convention(block) (String) -> Void = { [weak view] value in
             if let field = view as? NSTextField, field.stringValue != value { field.stringValue = value }
             if let text = (view as? NSScrollView)?.documentView as? NSTextView, text.string != value { text.string = value }
+            if let popup = view as? NSPopUpButton {
+                let item = popup.itemArray.first { ($0.representedObject as? String) == value }
+                if let item { popup.select(item) }
+                else { popup.selectItem(at: (popup.itemArray.first?.representedObject as? String) == "" ? 0 : -1) }
+                popup.synchronizeTitleAndSelectedItem()
+            }
         }
         js.setValue(valueChanged, forProperty: "_onValueChange")
+        let checkedChanged: @convention(block) (Bool, Bool) -> Void = { [weak view] checked, mixed in
+            guard let button = view as? NSButton else { return }
+            button.allowsMixedState = mixed
+            button.state = mixed ? .mixed : checked ? .on : .off
+        }
+        js.setValue(checkedChanged, forProperty: "_onCheckedChange")
         let styleChanged: @convention(block) (JSValue) -> Void = { [weak view] value in
             guard let view = view else { return }
             let style = value.toDictionary() as? [String: String] ?? [:]
@@ -236,6 +276,14 @@ class NativeViewRenderer {
 
     private func buildNSView(node: NativeNode, yogaNode: YGNodeRef) -> NSView? {
         let frame = Self.translatedFrame(YogaLayoutEngine.frame(of: yogaNode), style: node.style)
+        if case .splitView = node, YGNodeGetChildCount(yogaNode) == 0, !YogaLayoutEngine.nodeChildren(node).isEmpty {
+            let complete = YogaLayoutEngine.buildYogaTree(from: node)
+            defer { YogaLayoutEngine.freeTree(complete) }
+            YogaLayoutEngine.calculateLayout(complete, width: Float(frame.width), height: Float(frame.height))
+            let view = buildNSView(node: node, yogaNode: complete)
+            view?.frame = frame
+            return view
+        }
         let result = buildView(node: node, yogaNode: yogaNode, frame: frame)
         if let view = result {
             if let js = node.javascriptValue { bindings.setObject(js, forKey: view) }
@@ -247,7 +295,7 @@ class NativeViewRenderer {
     private func buildView(node: NativeNode, yogaNode: YGNodeRef, frame: NSRect) -> NSView? {
         switch node {
         case .floating(let style, let children, let js):
-            let content = NativeNode.view(style: style, children: children, jsValue: js)
+            let content = NativeNode.view(style: style, children: js?.forProperty("open")?.toBool() == true ? children : [], jsValue: js)
             let yoga = YogaLayoutEngine.buildYogaTree(from: content)
             YogaLayoutEngine.calculateLayout(yoga, width: Float(lastContainerWidth))
             let surface = buildNSView(node: content, yogaNode: yoga)!
@@ -660,10 +708,8 @@ class NativeViewRenderer {
             else { style["width"] = "\(available.width)px" }
         }
         let node = NativeNode.view(style: style, children: children, jsValue: js)
-        let yoga = YogaLayoutEngine.buildYogaTree(from: node)
-        YogaLayoutEngine.calculateLayout(yoga, width: Float.nan)
+        let yoga = layout(node, in: placeholder.surface, width: Float.nan)
         updateFrames(view: placeholder.surface, yogaNode: yoga, node: node)
-        YogaLayoutEngine.freeTree(yoga)
     }
 
     func layoutSplitPane(_ node: NativeNode, view: NSView) {
@@ -673,27 +719,24 @@ class NativeViewRenderer {
         style["height"] = "\(view.frame.height)px"
         let content = NativeNode.view(style: style, children: YogaLayoutEngine.nodeChildren(current), jsValue: current.javascriptValue)
         let frame = view.frame
-        let yoga = YogaLayoutEngine.buildYogaTree(from: content)
-        YogaLayoutEngine.calculateLayout(yoga, width: Float(frame.width), height: Float(frame.height))
+        let yoga = layout(content, in: view, width: Float(frame.width), height: Float(frame.height))
         updateFrames(view: view, yogaNode: yoga, node: content)
         view.frame = frame
-        YogaLayoutEngine.freeTree(yoga)
     }
 
     func buildListRow(_ js: JSValue, width: CGFloat, height: CGFloat) -> NSView? {
         guard let node = bridge?.parseNode(js) else { return nil }
-        let yoga = YogaLayoutEngine.buildYogaTree(from: node)
-        YogaLayoutEngine.calculateLayout(yoga, width: Float(width), height: Float(height))
-        defer { YogaLayoutEngine.freeTree(yoga) }
-        return buildNSView(node: node, yogaNode: yoga)
+        let tree = RetainedYogaTree()
+        let yoga = tree.layout(node, width: Float(width), height: Float(height), layoutSplitContents: true)
+        let view = buildNSView(node: node, yogaNode: yoga)
+        if let view { layoutTrees.setObject(tree, forKey: view) }
+        return view
     }
 
     func layoutListRow(_ js: JSValue, view: NSView, width: CGFloat, height: CGFloat) {
         guard let node = bridge?.parseNode(js) else { return }
-        let yoga = YogaLayoutEngine.buildYogaTree(from: node)
-        YogaLayoutEngine.calculateLayout(yoga, width: Float(width), height: Float(height))
+        let yoga = layout(node, in: view, width: Float(width), height: Float(height))
         updateFrames(view: view, yogaNode: yoga, node: node)
-        YogaLayoutEngine.freeTree(yoga)
     }
 
     /// Register `_onStyleChange`, `_onChildInserted`, `_onChildRemoved`, `_onChildReplaced`

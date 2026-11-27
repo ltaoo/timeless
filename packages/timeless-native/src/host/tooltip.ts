@@ -2,6 +2,7 @@ import { TimelessElement, VNodeView } from "@timeless/timeless";
 import { NativeView } from "./view";
 import { NativeModal } from "./modal";
 import { refreshNativeStyles } from "../stylesheet";
+import { trackNativeNode } from "../updates";
 
 export function NativeTooltip(props: {
   build: (elm: TimelessElement) => VNodeView<any>;
@@ -52,6 +53,7 @@ export function NativeTooltip(props: {
     render() {
       const root = trigger.render() as any;
       const popup = surface.render();
+      trackNativeNode(popup);
       popup.parentNode = root;
       root.children.push(popup);
       surface.bindDismiss(state.onClose);

@@ -60,6 +60,7 @@ export function NativeInput(props: {
       methods.removeAttribute(key);
     },
     setValue(value: string) {
+      if ($elm.value === value) return;
       $elm.value = value;
       ($elm as any)._onValueChange?.(value);
     },

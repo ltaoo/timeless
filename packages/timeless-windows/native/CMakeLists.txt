@@ -33,7 +33,9 @@ set(TIMELESS_TEST_BUNDLE "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/windows-demo
 if(BUILD_TESTING)
   add_executable(timeless_rendering_test tests/rendering_test.cpp)
   target_link_libraries(timeless_rendering_test PRIVATE timeless_windows_core)
-  add_test(NAME windows-rendering COMMAND timeless_rendering_test)
+  add_test(NAME windows-rendering COMMAND timeless_rendering_test
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../timeless/dist/timeless.umd.min.js"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../timeless-native/dist/timeless.native.umd.min.js")
   add_executable(timeless_shadcn_test tests/shared_shadcn_test.cpp)
   target_link_libraries(timeless_shadcn_test PRIVATE timeless_windows_core)
   set(TIMELESS_SHADCN_BUNDLE "${CMAKE_CURRENT_SOURCE_DIR}/../../../apps/web-shadcn/dist/windows/app.js" CACHE FILEPATH "Shared shadcn JS bundle")

@@ -31,7 +31,12 @@ final class SharedCascaderTests: XCTestCase {
         func value() throws -> String {
             all(try element("form-region-value")).compactMap { ($0 as? NSTextField)?.stringValue }.joined()
         }
-        settle()
+        let deadline = Date().addingTimeInterval(2)
+        func mounted() -> Bool {
+            bridge.rootElmJSValue?.context.evaluateScript("globalThis.__native_hmr.data.__root.state.rendered")?.toBool() == true
+        }
+        while !mounted() && Date() < deadline { settle() }
+        XCTAssertTrue(mounted(), "Wait for component state subscriptions before interacting")
         try press("nav-data_entry")
         let trigger = try element("form-region-trigger")
         trigger.scrollToVisible(trigger.bounds)

@@ -10,7 +10,7 @@ final class TextMeasureContext {
         return cache
     }()
     private(set) static var measurementCount = 0
-    let text: String
+    var text: String
     let font: NSFont
     var document: [String: Any]?
     var style: [String: String] = [:]
@@ -70,16 +70,28 @@ enum YogaLayoutEngine {
     // MARK: - Public API
 
     /// Build a Yoga node tree mirroring the NativeNode tree.
-    static func buildYogaTree(from node: NativeNode) -> YGNodeRef {
+    static func buildYogaTree(from node: NativeNode, layoutNativeContainers: Bool = true) -> YGNodeRef {
         let yogaNode = YGNodeNew()!
         applyNodeStyles(yogaNode, node: node)
 
+        // AppKit lays out explicitly sized split panes in their actual native bounds.
+        if !layoutNativeContainers, case .splitView = node,
+           let width = node.style["width"], width != "auto", width != "fit-content",
+           let height = node.style["height"], height != "auto", height != "fit-content" {
+            return yogaNode
+        }
+
         let children = nodeChildren(node)
         for (index, child) in children.enumerated() {
-            let childYoga = buildYogaTree(from: child)
+            let childYoga = buildYogaTree(from: child, layoutNativeContainers: layoutNativeContainers)
             YGNodeInsertChild(yogaNode, childYoga, index)
         }
 
+        applyChildStyles(yogaNode, node: node, children: children)
+        return yogaNode
+    }
+
+    static func applyChildStyles(_ yogaNode: YGNodeRef, node: NativeNode, children: [NativeNode]) {
         if case .splitView(let direction, let sizes, _, _, _, _, _) = node {
             for (index, child) in children.enumerated() {
                 guard let childYoga = YGNodeGetChild(yogaNode, index) else { continue }
@@ -122,7 +134,6 @@ enum YogaLayoutEngine {
         }
 
         if case .view(let style, _, _) = node { applyGridMapping(yogaNode, style: style) }
-        return yogaNode
     }
 
     /// Run Yoga layout calculation.
@@ -135,6 +146,19 @@ enum YogaLayoutEngine {
             YGNodeCalculateLayout(root, width, height, .LTR)
             resolveGridWidths(root)
             YGNodeCalculateLayout(root, width, height, .LTR)
+        }
+    }
+
+    static func resetScrollbars(_ node: YGNodeRef) {
+        if let pointer = YGNodeGetContext(node),
+           let context = Unmanaged<AnyObject>.fromOpaque(pointer).takeUnretainedValue() as? ScrollLayoutContext {
+            if context.rightGutter != 0 { YGNodeStyleSetPadding(node, .right, Float(parsePx(context.node.style["padding-right"] ?? context.node.style["padding"]))) }
+            if context.bottomGutter != 0 { YGNodeStyleSetPadding(node, .bottom, Float(parsePx(context.node.style["padding-bottom"] ?? context.node.style["padding"]))) }
+            context.rightGutter = 0
+            context.bottomGutter = 0
+        }
+        for index in 0..<YGNodeGetChildCount(node) {
+            if let child = YGNodeGetChild(node, index) { resetScrollbars(child) }
         }
     }
 
@@ -201,7 +225,7 @@ enum YogaLayoutEngine {
 
     // MARK: - Style Mapping
 
-    private static func applyNodeStyles(_ yogaNode: YGNodeRef, node: NativeNode) {
+    static func applyNodeStyles(_ yogaNode: YGNodeRef, node: NativeNode) {
         switch node {
         case .floating:
             YGNodeStyleSetWidth(yogaNode, 0)
@@ -480,7 +504,7 @@ enum YogaLayoutEngine {
     // MARK: - Grid → Flexbox Mapping
 
     /// Convert `display: grid` + `grid-template-columns: repeat(N, 1fr)` to flex wrap layout.
-    private static func applyGridMapping(_ node: YGNodeRef, style: [String: String]) {
+    static func applyGridMapping(_ node: YGNodeRef, style: [String: String]) {
         guard style["display"] == "grid",
               let source = style["grid-template-columns"] else { return }
         let cols = source.replacingOccurrences(of: "minmax\\(\\s*0(?:px)?\\s*,\\s*1fr\\s*\\)", with: "1fr", options: .regularExpression)
@@ -520,6 +544,7 @@ enum YogaLayoutEngine {
         YGNodeStyleSetDisplay(node, .flex)
 
         let context = GridLayoutContext(columns: colCount, gap: Float(parsePx(style["gap"])), widths: fixedWidths)
+        freeContext(node)
         YGNodeSetContext(node, Unmanaged.passRetained(context).toOpaque())
         let childCount = YGNodeGetChildCount(node)
         let basisPercent = Float(100.0 / Double(colCount))
@@ -561,7 +586,7 @@ enum YogaLayoutEngine {
     // MARK: - Text Measure
 
     /// C-compatible measure function for text nodes.
-    private static let textMeasure: @convention(c) (
+    static let textMeasure: @convention(c) (
         YGNodeConstRef?, Float, YGMeasureMode, Float, YGMeasureMode
     ) -> YGSize = { node, width, widthMode, height, heightMode in
         guard let node = node,
@@ -581,6 +606,7 @@ enum YogaLayoutEngine {
 
         if ctx.document == nil {
             let size = ctx.plainTextSize(ctx.text, width: maxWidth, widthMode: widthMode)
+            if ctx.measurements.count >= 8 { ctx.measurements.removeAll(keepingCapacity: true) }
             ctx.measurements.append((maxWidth, widthMode, heightMode, size))
             return YGSize(width: Float(size.width), height: Float(size.height))
         }
@@ -641,11 +667,15 @@ enum YogaLayoutEngine {
         return CGFloat(Double(trimmed) ?? 0)
     }
 
-    private static func freeContextsRecursive(_ node: YGNodeRef) {
+    static func freeContext(_ node: YGNodeRef) {
         if let ctx = YGNodeGetContext(node) {
             Unmanaged<AnyObject>.fromOpaque(ctx).release()
             YGNodeSetContext(node, nil)
         }
+    }
+
+    private static func freeContextsRecursive(_ node: YGNodeRef) {
+        freeContext(node)
         let count = YGNodeGetChildCount(node)
         for i in 0..<count {
             if let child = YGNodeGetChild(node, i) {

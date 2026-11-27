@@ -30,6 +30,7 @@ class RootViewController: NSViewController {
 
     var isApplicationReady: Bool { rootNode != nil && bridge.runtimeErrors.isEmpty }
     var applicationErrors: [String] { bridge.runtimeErrors }
+    var parsedNodeCount: Int { bridge.parsedNodeCount }
     func windowClosed(_ id: String) { bridge.windowClosed(id) }
     func disposeApplication() {
         pollTimer?.invalidate()

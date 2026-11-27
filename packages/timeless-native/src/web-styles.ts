@@ -64,6 +64,7 @@ type ComputedStyle = {
 };
 const computed_styles = new WeakMap<Node, ComputedStyle>();
 let shared_styles = new WeakMap<object, Map<string, ComputedStyle>>();
+const variable_scopes = new Map<string, Record<string, string>>();
 const root_style_scope = {};
 function equal_values(
   left: Record<string, string>,
@@ -82,6 +83,7 @@ export function onWebStylesChange(callback: () => void) {
 export function registerWebStyleSheet(id: string, sheet: WebStyleSheet) {
   sheets.set(id, sheet);
   shared_styles = new WeakMap();
+  variable_scopes.clear();
   registry.indexed = new Map();
   registry.properties = {};
   registry.keyframes = {};
@@ -321,11 +323,10 @@ function siblings(node: Node): Node[] {
     );
   return flatten(parent(node)?.children ?? [node]);
 }
-function descendants(node: Node): Node[] {
-  return (node.children ?? []).flatMap((child) => [
-    child,
-    ...descendants(child),
-  ]);
+function some_descendant(node: Node, matches: (child: Node) => boolean): boolean {
+  return (node.children ?? []).some(
+    (child) => matches(child) || some_descendant(child, matches),
+  );
 }
 function attribute(node: Node, key: string) {
   return node.attrs?.[key] ?? node.attrs?.[key.replace(/^data-data-/, "data-")];
@@ -398,7 +399,7 @@ function tokenMatches(node: Node, token: Token, scope?: Node): boolean {
     return name === ":not" ? !matches : matches;
   }
   if (name === ":has")
-    return descendants(node).some((child) =>
+    return some_descendant(node, (child) =>
       token.nodes?.some((tokens) =>
         matchesSelector(
           child,
@@ -424,9 +425,8 @@ function tokenMatches(node: Node, token: Token, scope?: Node): boolean {
   if (name === ":last-child") return siblings(node).at(-1) === node;
   if (name === ":only-child") return siblings(node).length === 1;
   if (name === ":focus-within")
-    return [node, ...descendants(node)].some(
-      (child) => child._nativeStyle?.states.focus,
-    );
+    return !!node._nativeStyle?.states.focus ||
+      some_descendant(node, (child) => !!child._nativeStyle?.states.focus);
   return !!node._nativeStyle?.states[name.slice(1)];
 }
 
@@ -660,10 +660,19 @@ export function computeWebStyle(
       if (resolved === undefined) delete variables[property];
       else variables[property] = resolved;
     }
-  node._cssVariables =
-    cached && equal_values(cached.variables, variables)
-      ? cached.variables
-      : variables;
+  if (parent_variables && equal_values(parent_variables, variables)) {
+    node._cssVariables = parent_variables;
+  } else {
+    // Equal scopes share resolved styles even across unrelated containers.
+    const key = JSON.stringify(Object.keys(variables).sort().map((name) => [name, variables[name]]));
+    let scope = variable_scopes.get(key);
+    if (!scope) {
+      scope = cached && equal_values(cached.variables, variables) ? cached.variables : variables;
+      if (variable_scopes.size >= 256) variable_scopes.clear();
+      variable_scopes.set(key, scope);
+    }
+    node._cssVariables = scope;
+  }
   const declarations: Record<string, { value: string; weight: number }> = {};
   for (const [property, { value, weight }] of Object.entries(cascade)) {
     if (property.startsWith("--")) continue;
