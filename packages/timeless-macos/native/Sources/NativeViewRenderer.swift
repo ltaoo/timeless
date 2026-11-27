@@ -905,11 +905,34 @@ class LiveCheckboxClickHelper: NSObject {
 }
 
 /// Reads `$elm.listeners.input` live for text fields.
+private func dispatchTextCommand(_ textView: NSTextView, selector: Selector, node: JSValue) -> Bool {
+    guard !textView.hasMarkedText() else { return false }
+    let key: String
+    switch NSStringFromSelector(selector) {
+    case "moveUp:": key = "ArrowUp"
+    case "moveDown:": key = "ArrowDown"
+    case "moveLeft:": key = "ArrowLeft"
+    case "moveRight:": key = "ArrowRight"
+    case "insertNewline:": key = "Enter"
+    case "cancelOperation:": key = "Escape"
+    case "insertTab:", "insertBacktab:": key = "Tab"
+    default: return false
+    }
+    let flags = NSApp.currentEvent?.modifierFlags ?? []
+    let payload: [String: Any] = ["key": key, "shiftKey": flags.contains(.shift) || NSStringFromSelector(selector) == "insertBacktab:",
+                                  "ctrlKey": flags.contains(.control), "altKey": flags.contains(.option), "metaKey": flags.contains(.command)]
+    return node.forProperty("_dispatchNativeEvent")?.call(withArguments: ["keydown", payload])?.toBool() ?? false
+}
+
 class LiveTextFieldInputDelegate: NSObject, NSTextFieldDelegate {
     let jsValue: JSValue
 
     init(jsValue: JSValue) {
         self.jsValue = jsValue
+    }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        dispatchTextCommand(textView, selector: commandSelector, node: jsValue)
     }
 
     func controlTextDidBeginEditing(_ obj: Notification) {
@@ -939,6 +962,10 @@ class LiveTextViewInputDelegate: NSObject, NSTextViewDelegate {
     init(placeholder: String, jsValue: JSValue) {
         self.placeholder = placeholder
         self.jsValue = jsValue
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        dispatchTextCommand(textView, selector: commandSelector, node: jsValue)
     }
 
     func textDidChange(_ notification: Notification) {
