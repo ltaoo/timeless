@@ -4,6 +4,7 @@ import {
   computeWebStyle,
   onWebStylesChange,
   webStyleInvalidationTargets,
+  batchWebStyleSelectors,
 } from "./web-styles";
 
 export type NativeStyleRule = {
@@ -97,8 +98,10 @@ export function flushNativeStyles() {
       .sort(([left], [right]) => depth(left) - depth(right));
     pending_styles.clear();
     const pass = { visited: new Set<StyleNode>(), forced: new Map(roots) };
-    for (const [root, cascade] of roots)
-      refreshNativeStyles(root, cascade, pass);
+    batchWebStyleSelectors(() => {
+      for (const [root, cascade] of roots)
+        refreshNativeStyles(root, cascade, pass);
+    });
   } finally {
     batch_depth = previous_depth;
   }
@@ -231,7 +234,7 @@ export function invalidateNativeStyles(
   if (native_rule || type === "structure") targets.add(node);
   batchNativeStyles(() => {
     for (const target of targets)
-      refreshNativeStyles(target, type === "structure" && target === node);
+      refreshNativeStyles(target, false);
   });
 }
 

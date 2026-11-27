@@ -13,7 +13,12 @@ final class NativeRPCBridgeTests: XCTestCase {
         let context = try XCTUnwrap(JSContext())
         let bridge = NativeRPCBridge(context: context, libraryPath: "/missing/timeless-rpc.dylib")
         defer { withExtendedLifetime(bridge) {} }
-        context.evaluateScript("var failure; __nativeBridge_rpc('{}', (output, error) => { failure = error; });")
+        let done = expectation(description: "Asynchronous loader failure")
+        let complete: @convention(block) () -> Void = { done.fulfill() }
+        context.setObject(complete, forKeyedSubscript: "complete" as NSString)
+        context.evaluateScript("var failure; __nativeBridge_rpc('{}', (output, error) => { failure = error; complete(); });")
+        XCTAssertTrue(context.evaluateScript("failure === undefined")?.toBool() == true)
+        wait(for: [done], timeout: 5)
         XCTAssertTrue(context.evaluateScript("failure.includes('timeless-rpc.dylib')")?.toBool() == true)
         XCTAssertNil(context.exception)
     }

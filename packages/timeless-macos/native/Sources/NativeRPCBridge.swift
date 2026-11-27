@@ -51,16 +51,24 @@ final class NativeRPCBridge {
             guard !input.utf8.contains(0), input.utf8.count <= 1_048_576 else {
                 throw NSError(domain: "Timeless.RPC", code: 3, userInfo: [NSLocalizedDescriptionKey: "Invalid RPC request size or embedded NUL"])
             }
-            if library == nil { library = try NativeRPCLibrary(path: path) }
-            let backend = library!
             nextID += 1
             let id = nextID
             callbacks[id] = callback
             queue.async { [weak self] in
-                let output = backend.request(input)
+                guard let self else { return }
+                // Loading a backend also starts its runtime; keep that work off the UI thread.
+                let result = Result { () throws -> String? in
+                    if self.library == nil { self.library = try NativeRPCLibrary(path: self.path) }
+                    return self.library!.request(input)
+                }
                 DispatchQueue.main.async { [weak self] in
                     guard let callback = self?.callbacks.removeValue(forKey: id) else { return }
-                    callback.call(withArguments: [output as Any? ?? NSNull(), output == nil ? "Invalid RPC response" as Any : NSNull()])
+                    switch result {
+                    case .success(let output):
+                        callback.call(withArguments: [output as Any? ?? NSNull(), output == nil ? "Invalid RPC response" as Any : NSNull()])
+                    case .failure(let error):
+                        callback.call(withArguments: [NSNull(), error.localizedDescription])
+                    }
                 }
             }
         } catch {

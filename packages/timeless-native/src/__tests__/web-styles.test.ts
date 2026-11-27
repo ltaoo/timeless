@@ -1,10 +1,10 @@
 import { readFileSync } from "node:fs";
 import { describe, it, expect, afterEach, vi } from "vitest";
-import { Button, View, ref, vm } from "@timeless/timeless";
+import { Button, For, Show, View, ref, vm } from "@timeless/timeless";
 import { Button as ShadcnButton } from "../../../shadcn/src/modules/button";
 import { compileWebStyles } from "../../../vite-plugin/src/web-styles";
 import { buildAndRender } from "../renderer";
-import { computeWebStyle, registerWebStyleSheet } from "../web-styles";
+import { batchWebStyleSelectors, computeWebStyle, registerWebStyleSheet } from "../web-styles";
 import { cssVariables, cssMath, cssColor } from "../css-values";
 import { bindNativeStyleRoot } from "../stylesheet";
 
@@ -18,6 +18,212 @@ afterEach(() => {
 });
 
 describe("shared Web CSS", () => {
+  it("does not restyle unrelated list descendants when a sibling surface opens", () => {
+    vi.useFakeTimers();
+    registerWebStyleSheet(
+      "test",
+      compileWebStyles(
+        ":last-child { color: #f00 } :first-child { opacity: .5 }",
+        "surface-insertion.css",
+      ),
+    );
+    const open = ref(false);
+    buildAndRender(
+      View({ attributes: { n: "page" } }, [
+        View(
+          { attributes: { n: "large-list" } },
+          Array.from({ length: 100 }, (_, index) =>
+            View({ attributes: { n: `row-${index}` } }, ["Row"]),
+          ),
+        ),
+        Show({
+          when: open,
+          ok: () => View({ attributes: { n: "surface" } }, ["Search"]),
+        }),
+      ]),
+    );
+    const viewport = vi.fn(() => ({ width: 1000, height: 720 }));
+    (globalThis as any).__nativeBridge_viewport = viewport;
+    open.as(true);
+    expect(viewport.mock.calls.length).toBeLessThan(10);
+  });
+
+  it("preserves positional selectors and inheritance after list insertions and removals", () => {
+    registerWebStyleSheet(
+      "test",
+      compileWebStyles(
+        ".row:last-child { color: #f00 } .row:first-child .label { opacity: .5 } .row:only-child { font-weight: 700 }",
+        "positions.css",
+      ),
+    );
+    const first = { id: "first" },
+      last = { id: "last" };
+    const items = ref([first]);
+    const { dom } = buildAndRender(
+      View({ attributes: { n: "parent" } }, [
+        For({
+          each: items,
+          key: "id",
+          render: () =>
+            View({ class: "row", attributes: { n: "row" } }, [
+              View({ class: "label", attributes: { n: "label" } }),
+            ]),
+        }),
+      ]),
+    );
+    expect(dom.children[0].children[0].style["font-weight"]).toBe("700");
+    items.as([first, last]);
+    const rows = dom.children[0].children;
+    expect(rows[0].style.color).toBeUndefined();
+    expect(rows[1].style.color).toBe("#ff0000ff");
+    expect(rows[0].style["font-weight"]).toBeUndefined();
+    expect(rows[0].children[0].style.opacity).toBe(".5");
+    expect(rows[1].children[0].style.opacity).toBeUndefined();
+    items.as([last]);
+    expect(dom.children[0].children[0].children[0].style.color).toBe(
+      "#ff0000ff",
+    );
+    expect(dom.children[0].children[0].children[0].style.opacity).toBe(".5");
+  });
+
+  it("flattens logical siblings once per style pass and observes the next child order", () => {
+    registerWebStyleSheet(
+      "test",
+      compileWebStyles(":last-child { color: #f00 }", "siblings.css"),
+    );
+    const first: any = { type: "view", style: {} },
+      last: any = { type: "view", style: {} };
+    const children = [first, last];
+    const read = vi.fn(() => children);
+    const owner = {
+      type: "view",
+      style: {},
+      get children() {
+        return read();
+      },
+    };
+    first.parentNode = last.parentNode = owner;
+    batchWebStyleSelectors(() => {
+      computeWebStyle(first, {}, {}, {});
+      expect(computeWebStyle(last, {}, {}, {})?.color).toBe("#ff0000ff");
+    });
+    expect(read).toHaveBeenCalledTimes(1);
+    children.reverse();
+    batchWebStyleSelectors(() =>
+      expect(computeWebStyle(first, {}, {}, {})?.color).toBe("#ff0000ff"),
+    );
+  });
+
+  it.each(["+", "~"])(
+    "updates positional sibling dependencies inside nested containers: %s",
+    (relation) => {
+      registerWebStyleSheet(
+        "test",
+        compileWebStyles(
+          `.row:last-child ${relation} .target { color: #f00 } .row:first-child ${relation} .target { opacity: .5 }`,
+          "positional-peers.css",
+        ),
+      );
+      const open = ref(false);
+      const { dom } = buildAndRender(
+        View({ attributes: { n: "outer" } }, [
+          View({ attributes: { n: "inner" } }, [
+            Show({
+              when: open,
+              ok: () =>
+                View({ class: "row", attributes: { n: "inserted-row" } }),
+            }),
+            View({ class: "target", attributes: { n: "target" } }),
+          ]),
+        ]),
+      );
+      const target = dom.children[0].children[1];
+      expect(target.style.opacity).toBeUndefined();
+      open.as(true);
+      expect(target.style.opacity).toBe(".5");
+      open.as(false);
+      expect(target.style.opacity).toBeUndefined();
+    },
+  );
+
+  it.each(["list", "show"])(
+    "resolves asynchronous %s insertions in one style pass",
+    (kind) => {
+      vi.useFakeTimers();
+      registerWebStyleSheet(
+        "test",
+        compileWebStyles(
+          ".row { color: #f00 } .row .label { font-size: 14px }",
+          "async-insertion.css",
+        ),
+      );
+      const items = ref<Record<string, unknown>[]>([]);
+      const open = ref(false);
+      const row = () =>
+        View({ class: "row", attributes: { n: "row" } }, [
+          View({ class: "label", attributes: { n: "label" } }, ["Value"]),
+        ]);
+      buildAndRender(
+        kind === "list"
+          ? For({ each: items, render: row })
+          : Show({
+              when: open,
+              ok: () =>
+                View(
+                  { attributes: { n: "surface" } },
+                  Array.from({ length: 20 }, row),
+                ),
+            }),
+      );
+      const viewport = vi.fn(() => ({ width: 1000, height: 720 }));
+      (globalThis as any).__nativeBridge_viewport = viewport;
+      if (kind === "list") items.as(Array.from({ length: 20 }, () => ({})));
+      else open.as(true);
+      expect(viewport.mock.calls.length).toBeLessThanOrEqual(62);
+    },
+  );
+
+  it("indexes tag, id and aliased attributes without changing the cascade", () => {
+    registerWebStyleSheet(
+      "test",
+      compileWebStyles(
+        'html { color: #f00 } button { color: #00f } #action { color: #0f0 } [data-data-state="ready"] { opacity: .5 }',
+        "subject-index.css",
+      ),
+    );
+    const { dom } = buildAndRender(
+      View({ attributes: { n: "root" } }, [
+        Button({ attributes: { id: "action", "data-state": "ready" } }, ["Go"]),
+      ]),
+    );
+    expect(dom.style.color).toBe("#ff0000ff");
+    expect(dom.children[0].style.color).toBe("#00ff00ff");
+    expect(dom.children[0].style.opacity).toBe(".5");
+  });
+
+  it("rejects unrelated attribute subjects before evaluating structural pseudo classes", () => {
+    registerWebStyleSheet(
+      "test",
+      compileWebStyles(
+        '[data-slot="row"]:last-child { color: #f00 }',
+        "subject-filter.css",
+      ),
+    );
+    const node = {
+      type: "view",
+      attrs: {},
+      style: {},
+      parentNode: {
+        type: "view",
+        style: {},
+        get children(): any[] {
+          throw new Error("Unrelated siblings were read");
+        },
+      },
+    };
+    expect(computeWebStyle(node, {}, {}, {})?.color).toBeUndefined();
+  });
+
   it("shares unchanged variable scopes across containers without inheriting local properties", () => {
     registerWebStyleSheet("test", compileWebStyles(`
       @property --local { syntax: "<number>"; inherits: false; initial-value: 0; }

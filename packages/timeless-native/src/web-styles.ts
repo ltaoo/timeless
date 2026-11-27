@@ -66,6 +66,18 @@ const computed_styles = new WeakMap<Node, ComputedStyle>();
 let shared_styles = new WeakMap<object, Map<string, ComputedStyle>>();
 const variable_scopes = new Map<string, Record<string, string>>();
 const root_style_scope = {};
+let sibling_cache: WeakMap<Node, Node[]> | undefined;
+
+/** A style pass observes one child order; flatten logical siblings once per parent. */
+export function batchWebStyleSelectors<T>(update: () => T): T {
+  if (sibling_cache) return update();
+  sibling_cache = new WeakMap();
+  try {
+    return update();
+  } finally {
+    sibling_cache = undefined;
+  }
+}
 function equal_values(
   left: Record<string, string>,
   right: Record<string, string>,
@@ -102,17 +114,19 @@ export function registerWebStyleSheet(id: string, sheet: WebStyleSheet) {
         rule.selector.findLastIndex((token) => token.type === "combinator") + 1,
       );
       index_dependencies(rule.selector, subject.filter(static_token));
-      let key = "";
-      for (
-        let i = rule.selector.length - 1;
-        i >= 0 && rule.selector[i].type !== "combinator";
-        i--
-      ) {
-        if (rule.selector[i].type === "class") {
-          key = rule.selector[i].value;
-          break;
-        }
-      }
+      const token =
+        [...subject].reverse().find((token) => token.type === "class") ??
+        subject.find((token) =>
+          ["id", "attribute", "tag"].includes(token.type),
+        );
+      const key =
+        token?.type === "class"
+          ? token.value
+          : token?.type === "attribute"
+            ? `attribute:${token.attribute!.replace(/^data-data-/, "data-")}`
+            : token
+              ? `${token.type}:${token.value}`
+              : "";
       const list = registry.indexed.get(key) ?? [];
       list.push({ rule, order: ++order });
       registry.indexed.set(key, list);
@@ -127,6 +141,7 @@ type Dependency = {
   path: ScopeStep[];
   target: Token[];
   descendants: boolean;
+  children: boolean;
 };
 
 function static_token(token: Token): boolean {
@@ -170,15 +185,16 @@ function index_dependencies(
       name: string,
       owner = filters,
       steps = next_path,
+      children = false,
     ) => {
       const entries = registry.dependencies[type].get(name) ?? [];
       entries.push({
         filters: owner,
-        path: steps,
+        path: children && steps[0]?.kind === "parent" ? steps.slice(1) : steps,
         target,
+        children,
         descendants:
           descendants ||
-          type === "structure" ||
           index < compounds.length - 1 ||
           steps.length > 0,
       });
@@ -227,7 +243,7 @@ function index_dependencies(
         )
       ) {
         // Position selectors observe the parent's child list; :empty observes its own.
-        add("structure", "children", [], next_path);
+        add("structure", "children", [], next_path, token.value !== ":empty");
       } else {
         const name = token.value.slice(1);
         add("states", name);
@@ -298,7 +314,23 @@ export function webStyleInvalidationTargets(
       }
       scopes = next;
     }
-    for (const scope of scopes) visit(scope, entry.target, entry.descendants);
+    for (const scope of scopes) {
+      if (!entry.children) visit(scope, entry.target, entry.descendants);
+      else {
+        const visit_children = (owner: Node) => {
+          for (const child of owner.children ?? []) {
+            if (
+              ["fragment", "show", "for", "lazy-view"].includes(
+                child.type ?? "",
+              )
+            )
+              visit_children(child);
+            else visit(child, entry.target, entry.descendants);
+          }
+        };
+        visit_children(scope);
+      }
+    }
   }
   return [...targets];
 }
@@ -313,6 +345,9 @@ function parent(node: Node): Node | undefined {
   return result;
 }
 function siblings(node: Node): Node[] {
+  const owner = parent(node);
+  const cached = owner && sibling_cache?.get(owner);
+  if (cached) return cached;
   const flatten = (items: Node[]): Node[] =>
     items.flatMap((item) =>
       ["fragment", "show", "for", "lazy-view"].includes(item.type ?? "")
@@ -321,7 +356,9 @@ function siblings(node: Node): Node[] {
           ? []
           : [item],
     );
-  return flatten(parent(node)?.children ?? [node]);
+  const result = flatten(owner?.children ?? [node]);
+  if (owner) sibling_cache?.set(owner, result);
+  return result;
 }
 function some_descendant(node: Node, matches: (child: Node) => boolean): boolean {
   return (node.children ?? []).some(
@@ -437,8 +474,13 @@ function matchesSelector(
 ): boolean {
   if (!node || node.type === "text") return false;
   let index = tokens.length - 1;
-  for (; index >= 0 && tokens[index].type !== "combinator"; index--)
-    if (!tokenMatches(node, tokens[index], scope)) return false;
+  while (index >= 0 && tokens[index].type !== "combinator") index--;
+  // Reject unrelated subjects before walking siblings or descendants for pseudo classes.
+  for (const pseudo of [false, true])
+    for (let current = tokens.length - 1; current > index; current--)
+      if (
+        (tokens[current].type === "pseudo") === pseudo &&
+        !tokenMatches(node, tokens[current], scope)) return false;
   if (index < 0) return true;
   const relation = tokens[index].value.trim();
   const remaining = tokens.slice(0, index);
@@ -570,7 +612,16 @@ export function computeWebStyle(
   if (
     !["text", "fragment", "show", "for", "lazy-view"].includes(node.type ?? "")
   ) {
-    const keys = new Set(["", ...nodeClasses(node)]);
+    const tag =
+      node.type === "view" ? "div" : (table_tags[node.type ?? ""] ?? node.type);
+    const keys = new Set(["", ...nodeClasses(node),
+      `tag:${tag}`,
+      `id:${node.attrs?.id}`,
+      ...Object.keys(node.attrs ?? {}).map(
+        (name) => `attribute:${name.replace(/^data-data-/, "data-")}`,
+      ),
+    ]);
+    if (!parent(node)) keys.add("tag:html");
     for (const key of keys)
       for (const { rule, order } of (registry.indexed.get(key) ?? []) as {
         rule: Rule;

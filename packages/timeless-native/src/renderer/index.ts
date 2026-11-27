@@ -53,11 +53,28 @@ import { NativeListViewV2 } from "@/host/list-view-v2";
 function build(elm: TimelessElement): any {
   const host = buildHost(elm);
   const render = host.render;
-  host.render = (...args: any[]) => {
-    const node = render.apply(host, args);
-    trackNativeNode(node);
-    return node;
-  };
+  host.render = (...args: any[]) =>
+    batchNativeStyles(() => {
+      const node = render.apply(host, args);
+      trackNativeNode(node);
+      return node;
+    });
+  // Reactive lists and Show also mutate outside native event callbacks (RPC, timers).
+  for (const name of [
+    "insertChildren",
+    "removeChildren",
+    "insert",
+    "remove",
+    "move",
+    "swap",
+    "refresh",
+    "replaceChildren",
+  ]) {
+    const mutate = host[name];
+    if (mutate)
+      host[name] = (...args: any[]) =>
+        batchNativeStyles(() => mutate.apply(host, args));
+  }
   for (const name of ["addEventListener", "removeEventListener"]) {
     const listener = host[name];
     if (listener) host[name] = (...args: any[]) => {
@@ -275,6 +292,7 @@ export function nativePlatform() {
         parent.children[idx] = newDom;
         newDom.parentNode = parent;
         detachNativeStyles(oldDom);
+        refreshNativeStyles(newDom);
         invalidateNativeStyles(parent, "structure", ["children"]);
         if (typeof parent._onChildReplaced === "function") {
           parent._onChildReplaced(idx, newDom);
@@ -297,6 +315,7 @@ export function nativePlatform() {
     insertChild(parentDom: any, childDom: any, index: number) {
       parentDom.children.splice(index, 0, childDom);
       childDom.parentNode = parentDom;
+      refreshNativeStyles(childDom);
       invalidateNativeStyles(parentDom, "structure", ["children"]);
       if (typeof parentDom._onChildInserted === "function") {
         parentDom._onChildInserted(index, childDom);
@@ -306,6 +325,7 @@ export function nativePlatform() {
       // Native: children go INSIDE the anchor-based element, not as siblings
       anchorDom.children.push(childDom);
       childDom.parentNode = anchorDom;
+      refreshNativeStyles(childDom);
       invalidateNativeStyles(anchorDom, "structure", ["children"]);
       if (typeof anchorDom._onChildInserted === "function") {
         anchorDom._onChildInserted(anchorDom.children.length - 1, childDom);

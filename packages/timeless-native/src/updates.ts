@@ -17,7 +17,11 @@ export function trackNativeNode(node: any) {
   Object.defineProperty(node, "_nativeTracked", { value: true });
   node._nativeRevision = node._nativeSubtreeRevision = ++clock.revision;
   for (const key of Object.keys(node)) {
-    if (key.startsWith("_") || ["style", "attrs", "children", "listeners", "parentNode"].includes(key)) continue;
+    // Native viewport metrics are observations; scrollRequest carries programmatic changes.
+    if (key.startsWith("_") || [
+      "style", "attrs", "children", "listeners", "parentNode",
+      "scrollTop", "scrollLeft", "scrollWidth", "scrollHeight", "clientWidth", "clientHeight",
+    ].includes(key)) continue;
     const descriptor = Object.getOwnPropertyDescriptor(node, key)!;
     if (!descriptor.configurable || descriptor.get || typeof descriptor.value === "function") continue;
     let value = descriptor.value;

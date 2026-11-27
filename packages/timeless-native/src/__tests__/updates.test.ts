@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { Button, Input, LazyView, NumberInput, Popover, Show, Textarea, Text, View, ref } from "@timeless/timeless";
+import { Button, Input, LazyView, NumberInput, Popover, ScrollView, Show, Textarea, Text, View, ref } from "@timeless/timeless";
 import { buildAndRender } from "../renderer";
 import { NativeUpdate } from "../updates";
 
@@ -48,6 +48,30 @@ it.each([Input, Textarea, NumberInput])("pushes field values directly without re
   changed.mockClear();
   vnode.setValue("99");
   expect(changed).not.toHaveBeenCalled();
+});
+
+it("keeps live viewport observations out of layout invalidation while preserving scroll commands", () => {
+  vi.useFakeTimers();
+  const scroll = ScrollView({ attributes: { n: "viewport" } });
+  const { dom } = buildAndRender(View({ attributes: { n: "page" } }, [scroll]));
+  vi.runAllTimers();
+  const notify = vi.fn();
+  (globalThis as any).__nativeBridge_notifyUpdate = notify;
+  const revision = dom._nativeSubtreeRevision;
+  for (let index = 0; index < 100; index++)
+    Object.assign(dom.children[0], {
+      scrollTop: index,
+      scrollLeft: index,
+      clientWidth: 800,
+      clientHeight: 600,
+      scrollWidth: 1600,
+      scrollHeight: 10000,
+    });
+  expect(notify).not.toHaveBeenCalled();
+  expect(dom._nativeSubtreeRevision).toBe(revision);
+  scroll.$elm.scrollTop = 200;
+  expect(dom.children[0].scrollRequest).toEqual({ top: 200 });
+  expect(notify).toHaveBeenCalledWith(dom.children[0], NativeUpdate.layout);
 });
 
 it("distinguishes text sizing, metadata, style and structural updates", () => {
