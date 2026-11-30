@@ -54,6 +54,7 @@ class RootViewController: NSViewController {
         // Handle relayout requests from JS (after HMR patch)
         bridge.onRelayout = { [weak self] in
             self?.renderer.relayout()
+            self?.synchronizeRootScroll()
         }
 
         bridge.prefersDarkMode = {
@@ -162,6 +163,7 @@ class RootViewController: NSViewController {
             guard containerWidth != renderer.lastContainerWidth ||
                   containerHeight != renderer.lastContainerHeight else { return }
             renderer.relayout(containerWidth: containerWidth, containerHeight: containerHeight)
+            synchronizeRootScroll()
             return
         }
 
@@ -179,6 +181,20 @@ class RootViewController: NSViewController {
         ))
         docView.addSubview(rendered)
         scroll.documentView = docView
+        synchronizeRootScroll()
+    }
+
+    private func synchronizeRootScroll() {
+        guard let scroll = scrollView, let document = scroll.documentView, let root = renderer.rootView else { return }
+        let style = bridge.rootElmJSValue?.forProperty("style")?.toDictionary() as? [String: String] ?? [:]
+        let clipped = style["overflow"] == "hidden" || style["overflow-y"] == "hidden"
+        if scroll.hasVerticalScroller == clipped {
+            scroll.hasVerticalScroller = !clipped
+            scroll.tile()
+            renderer.relayout(containerWidth: scroll.contentSize.width, containerHeight: scroll.contentSize.height)
+        }
+        let size = NSSize(width: scroll.contentSize.width, height: clipped ? scroll.contentSize.height : root.frame.height)
+        if document.frame.size != size { document.setFrameSize(size) }
     }
 
     deinit {
