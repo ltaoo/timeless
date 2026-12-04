@@ -303,7 +303,7 @@ export function DOMSplitHandler(props: {
             width: "100%",
             height: "1px",
             "pointer-events": "none",
-            "background-color": "color-mix(in srgb, CanvasText 20%, black)",
+            "background-color": "var(--timeless-split-divider-color, color-mix(in srgb, CanvasText 20%, Canvas))",
           });
           Object.assign($hover_zone.style, {
             position: "absolute",
@@ -327,7 +327,7 @@ export function DOMSplitHandler(props: {
             width: "1px",
             height: "100%",
             "pointer-events": "none",
-            "background-color": "color-mix(in srgb, CanvasText 20%, black)",
+            "background-color": "var(--timeless-split-divider-color, color-mix(in srgb, CanvasText 20%, Canvas))",
           });
           Object.assign($hover_zone.style, {
             position: "absolute",
