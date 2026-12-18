@@ -47,6 +47,11 @@ export type {
 export { ListCore } from "./list";
 export { RequestCore, type RequestPayload } from "./request";
 export { request, request_factory } from "./request/utils";
+export {
+  DependencyContainer,
+  createDependencyContainer,
+  type DependencyMap,
+} from "./dependency-container";
 // export * from "./multiple";
 
 export * from "./app/platform";

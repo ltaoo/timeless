@@ -23188,6 +23188,36 @@ declare module "packages/kit/src/request/index" {
         onResponseChange(handler: Handler<TheTypesOfEvents<UnpackedResult<P>>[Events.ResponseChange]>): () => void;
     }
 }
+declare module "packages/kit/src/dependency-container/index" {
+    export type DependencyMap = Record<string, any>;
+    type DependencyToken<Deps extends object> = string & keyof Deps;
+    type AsyncDependencyToken<AsyncDeps extends object> = string & keyof AsyncDeps;
+    type DependencyFactory<Deps extends object, AsyncDeps extends object> = (container: DependencyContainer<Deps, AsyncDeps>) => unknown;
+    type DependencyLoader<Deps extends object, AsyncDeps extends object> = (container: DependencyContainer<Deps, AsyncDeps>) => unknown;
+    export class DependencyContainer<Deps extends object = DependencyMap, AsyncDeps extends object = DependencyMap> {
+        private readonly factories;
+        private readonly values;
+        private readonly loaders;
+        private readonly async_values;
+        private readonly pending;
+        private readonly resolving;
+        constructor(definitions?: Partial<Deps>);
+        static create<Deps extends object, AsyncDeps extends object = DependencyMap>(definitions: Deps): DependencyContainer<Deps, AsyncDeps>;
+        private clearAsync;
+        provide<K extends DependencyToken<Deps>>(key: K, value: Deps[K]): this;
+        factory<K extends DependencyToken<Deps>>(key: K, factory: (container: DependencyContainer<Deps, AsyncDeps>) => Deps[K]): this;
+        lazy<K extends AsyncDependencyToken<AsyncDeps>>(key: K, loader: (container: DependencyContainer<Deps, AsyncDeps>) => Promise<AsyncDeps[K]> | AsyncDeps[K]): this;
+        has(key: string): boolean;
+        resolve<K extends DependencyToken<Deps>>(key: K): Deps[K];
+        resolveAsync<K extends AsyncDependencyToken<AsyncDeps>>(key: K): Promise<AsyncDeps[K]>;
+        resolveAsync<K extends DependencyToken<Deps>>(key: K): Promise<Deps[K]>;
+        resolveAsync(key: string): Promise<unknown>;
+        keys(): DependencyToken<Deps>[];
+        asyncKeys(): AsyncDependencyToken<AsyncDeps>[];
+        inject(): Deps;
+    }
+    export function createDependencyContainer<Deps extends object, AsyncDeps extends object = DependencyMap>(definitions: Deps): DependencyContainer<Deps, AsyncDeps>;
+}
 declare module "packages/kit/src/index" {
     export { ApplicationModel } from "packages/kit/src/app/index";
     export type { ThemeTypes, OrientationTypes, KeyboardEvent } from "packages/kit/src/app/types";
@@ -23205,6 +23235,7 @@ declare module "packages/kit/src/index" {
     export { ListCore } from "packages/kit/src/list/index";
     export { RequestCore, type RequestPayload } from "packages/kit/src/request/index";
     export { request, request_factory } from "packages/kit/src/request/utils";
+    export { DependencyContainer, createDependencyContainer, type DependencyMap } from "packages/kit/src/dependency-container/index";
     export * from "packages/kit/src/app/platform";
     export * from "packages/kit/src/audio/index";
 }
@@ -25712,21 +25743,24 @@ declare module "packages/ui-primitive/src/modules/error-boundary" {
 }
 declare module "packages/ui-primitive/src/modules/keep-alive-sub-views" {
     import { MountedEvent, ViewChildren, TimelessComponent, TimelessElement } from "packages/ui-primitive/src/core";
-    import { RouteViewCore, HistoryCore, StorageCore, HttpClientCore, ApplicationModel } from "packages/kit/src/index";
+    import { RouteViewCore } from "packages/kit/src/index";
+    import { DependencyContainer, type DependencyMap } from "packages/kit/src/dependency-container/index";
     import { ErrorFallbackFn } from "packages/ui-primitive/src/modules/error-boundary";
-    type SubView = {
+    export type SubView = {
         id?: unknown;
         name: string;
         pathname?: string;
     } & Record<string, any>;
-    export function KeepAliveSubViews(props: {
+    export type PageProps<Deps extends object = DependencyMap, AsyncDeps extends object = DependencyMap> = Deps & {
+        deps: DependencyContainer<Deps, AsyncDeps>;
+        view: SubView;
+        views: Record<string, TimelessComponent>;
+    };
+    export function KeepAliveSubViews<Deps extends object = DependencyMap, AsyncDeps extends object = DependencyMap>(props: {
         placeholder?: ViewChildren;
         view: RouteViewCore;
         views: Record<string, TimelessComponent>;
-        app: ApplicationModel<any>;
-        history: HistoryCore<any, any>;
-        storage: StorageCore<any>;
-        client: HttpClientCore;
+        deps?: DependencyContainer<Deps, AsyncDeps>;
         NotFound?: (...args: any[]) => TimelessElement;
         ErrorFallback?: ErrorFallbackFn;
         onMounted?: (event: MountedEvent) => void;
@@ -26192,7 +26226,7 @@ declare module "packages/ui-primitive/src/index" {
     export * as WaterfallPrimitive from "packages/ui-primitive/src/modules/waterfall";
     export * as ArrowPrimitive from "packages/ui-primitive/src/modules/arrow";
     export * as SonnerPrimitive from "packages/ui-primitive/src/modules/sonner";
-    export { KeepAliveSubViews } from "packages/ui-primitive/src/modules/keep-alive-sub-views";
+    export { KeepAliveSubViews, type PageProps, type SubView } from "packages/ui-primitive/src/modules/keep-alive-sub-views";
     export { StandardSubViews } from "packages/ui-primitive/src/modules/standard-sub-views";
     export * as ErrorBoundaryPrimitive from "packages/ui-primitive/src/modules/error-boundary";
     export * as FlowPrimitive from "packages/ui-primitive/src/modules/flow";
@@ -34022,6 +34056,7 @@ declare const ChannelSentMessage: typeof import("@timeless/inner-kit").ChannelSe
 declare const ChannelState: typeof import("@timeless/inner-kit").ChannelState;
 declare const ChannelStatus: typeof import("@timeless/inner-kit").ChannelStatus;
 declare const ClipboardModel: typeof import("@timeless/inner-kit").ClipboardModel;
+declare const DependencyContainer: typeof import("@timeless/inner-kit").DependencyContainer;
 declare const HLSPlayerCore: typeof import("@timeless/inner-kit").HLSPlayerCore;
 declare const HLSPlayerMountOptions: typeof import("@timeless/inner-kit").HLSPlayerMountOptions;
 declare const HLSPlayerReason: typeof import("@timeless/inner-kit").HLSPlayerReason;
@@ -34044,6 +34079,7 @@ declare const SocketMessageMeta: typeof import("@timeless/inner-kit").SocketMess
 declare const SocketOpenOptions: typeof import("@timeless/inner-kit").SocketOpenOptions;
 declare const StorageCore: typeof import("@timeless/inner-kit").StorageCore;
 declare const buildRoutes: typeof import("@timeless/inner-kit").buildRoutes;
+declare const createDependencyContainer: typeof import("@timeless/inner-kit").createDependencyContainer;
 declare const request: typeof import("@timeless/inner-kit").request;
 declare const request_factory: typeof import("@timeless/inner-kit").request_factory;
 declare const unsupported_host_capability: typeof import("@timeless/inner-kit").unsupported_host_capability;

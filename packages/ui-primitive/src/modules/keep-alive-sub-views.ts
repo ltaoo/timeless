@@ -12,33 +12,47 @@ import {
 } from "../core";
 import {
   RouteViewCore,
-  HistoryCore,
-  StorageCore,
-  HttpClientCore,
-  ApplicationModel,
+  DependencyContainer,
+  type DependencyMap,
 } from "@timeless/inner-kit";
-
 import { ErrorFallbackFn } from "./error-boundary";
 
-type SubView = { id?: unknown; name: string; pathname?: string } & Record<
-  string,
-  any
->;
+export type SubView = { id?: unknown; name: string; pathname?: string } &
+  Record<string, any>;
 
-export function KeepAliveSubViews(props: {
+/**
+ * 路由子视图页面组件接收的 props：
+ * 依赖容器中的同步依赖会扁平展开为 props，容器本身作为 `deps` 传入；
+ * 异步依赖不展开，通过 `deps.resolveAsync(key)` 按需加载。
+ */
+export type PageProps<
+  Deps extends object = DependencyMap,
+  AsyncDeps extends object = DependencyMap,
+> = Deps & {
+  deps: DependencyContainer<Deps, AsyncDeps>;
+  view: SubView;
+  views: Record<string, TimelessComponent>;
+};
+
+export function KeepAliveSubViews<
+  Deps extends object = DependencyMap,
+  AsyncDeps extends object = DependencyMap,
+>(props: {
   placeholder?: ViewChildren;
   view: RouteViewCore;
   views: Record<string, TimelessComponent>;
-  app: ApplicationModel<any>;
-  history: HistoryCore<any, any>;
-  storage: StorageCore<any>;
-  client: HttpClientCore;
+  /**
+   * 依赖项容器，由业务侧组装后整体传入。
+   * 容器内的同步依赖会透传给子视图页面组件，容器本身也会作为 `deps` prop 传给页面。
+   */
+  deps?: DependencyContainer<Deps, AsyncDeps>;
   NotFound?: (...args: any[]) => TimelessElement;
   ErrorFallback?: ErrorFallbackFn;
   onMounted?: (event: MountedEvent) => void;
   beforeUnmounted?: () => void;
   onUnmounted?: () => void;
 }) {
+  const deps = props.deps || new DependencyContainer<Deps, AsyncDeps>();
   const subviews = refarr(props.view.subViews as SubView[]);
   const listener$ = ListenerManager();
   const NotFoundPageView = (() => {
@@ -124,6 +138,8 @@ export function KeepAliveSubViews(props: {
           LazyView(
             {
               ...props,
+              ...deps.inject(),
+              deps,
               view: subview,
             },
             PageView,

@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 
 import { View } from "@/core";
+import { createDependencyContainer } from "@timeless/inner-kit";
 import { KeepAliveSubViews } from "@/modules/keep-alive-sub-views";
 
 describe("KeepAliveSubViews", () => {
@@ -31,16 +32,26 @@ describe("KeepAliveSubViews", () => {
         },
       },
     };
+    const hls_player = { mount: vi.fn() };
+    const dependency_values = {
+      app: { tip: vi.fn() },
+      history: {},
+      storage: {},
+      client: {},
+      hlsPlayer: hls_player,
+    };
+    const deps = createDependencyContainer<
+      typeof dependency_values,
+      { lazyDep: string }
+    >(dependency_values);
+    deps.lazy("lazyDep", async () => "lazy");
     const subviews = KeepAliveSubViews({
       view: {
         subViews: [subview],
         onSubViewsChange: () => () => {},
       } as any,
       views: { page: PageView },
-      app: {} as any,
-      history: {} as any,
-      storage: {} as any,
-      client: {} as any,
+      deps,
     });
     const route_view = subviews.children[0]!;
     const lazy_view = route_view.children[0]!;
@@ -49,6 +60,14 @@ describe("KeepAliveSubViews", () => {
     route_view.onMounted({ target: route_view.$elm });
 
     expect(PageView).toHaveBeenCalledOnce();
+    expect(PageView).toHaveBeenCalledWith(
+      expect.objectContaining({
+        ...dependency_values,
+        deps,
+        view: subview,
+      }),
+    );
+    expect(PageView.mock.calls[0]![0]).not.toHaveProperty("lazyDep");
     expect(lazy_view.children[0]).toBe(page);
     expect(set_children_active).toHaveBeenLastCalledWith(true);
     expect(route_view.state.styleSet).toContain("route-in");
